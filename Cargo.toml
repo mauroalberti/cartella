@@ -1,0 +1,63 @@
+[package]
+name = "cartella"
+version = "0.1.0"
+edition = "2021"
+description = "Fast, slim GIS-aware file browser that keeps UNC paths"
+license = "MIT"
+
+[dependencies]
+eframe = { version = "0.33", default-features = false, features = ["glow", "default_fonts", "persistence", "wayland", "x11"] }
+egui_extras = { version = "0.33" }
+serde = { version = "1", features = ["derive"] }
+rusqlite = { version = "0.37", features = ["bundled"] }
+egui = "0.33"
+tiff = "0.10"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp", "gif"] }
+encoding_rs = "0.8"
+chardetng = "0.1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+open = "5"
+parquet = { version = "60.2.0", default-features = false, features = ["snap", "flate2", "flate2-rust_backend", "lz4", "zstd", "brotli"] }
+serde_json = { version = "1.0.157", features = ["preserve_order"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }
+hayro = { version = "0.10", default-features = false, features = ["embed-fonts"] }
+resvg = { version = "0.45", default-features = false, features = ["text"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.60", features = ["Win32_Foundation", "Win32_NetworkManagement_WNet", "Win32_Storage_FileSystem"] }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
+
+# PDF rendering and figure rasterization are not speed-critical: optimize them for size
+[profile.release.package.hayro]
+opt-level = "s"
+[profile.release.package.hayro-interpret]
+opt-level = "s"
+[profile.release.package.hayro-syntax]
+opt-level = "s"
+[profile.release.package.hayro-font]
+opt-level = "s"
+[profile.release.package.hayro-jpeg2000]
+opt-level = "s"
+[profile.release.package.hayro-jbig2]
+opt-level = "s"
+[profile.release.package.vello_cpu]
+opt-level = "s"
+[profile.release.package.vello_common]
+opt-level = "s"
+[profile.release.package.skrifa]
+opt-level = "s"
+[profile.release.package.read-fonts]
+opt-level = "s"
+[profile.release.package.resvg]
+opt-level = "s"
+[profile.release.package.usvg]
+opt-level = "s"
+[profile.release.package.rustybuzz]
+opt-level = "s"
+[profile.release.package.tiny-skia]
+opt-level = "s"
