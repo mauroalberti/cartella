@@ -4,6 +4,8 @@ version = "0.1.0"
 edition = "2021"
 description = "Fast, slim GIS-aware file browser that keeps UNC paths"
 license = "MIT"
+repository = "https://gitlab.com/mauroalberti/cartella"
+readme = "README.md"
 
 [dependencies]
 eframe = { version = "0.33", default-features = false, features = ["glow", "default_fonts", "persistence", "wayland", "x11"] }

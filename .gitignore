@@ -2,6 +2,5 @@
 *.log
 .env
 .idea/
-.vscode//target
-
+.vscode/
 __pycache__/

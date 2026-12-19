@@ -1,0 +1,127 @@
+# Cartella — GitLab CI/CD
+#
+# * push to main (when code changes) or "Run pipeline": tests, then Linux and Windows
+#   binaries, kept as job artifacts for a week
+# * tag vX.Y.Z: same builds, then the files go to the project's Generic Package Registry
+#   and a GitLab release is created with links to them and the CHANGELOG section
+#
+# Everything runs on Linux shared runners; the Windows .exe is cross-compiled with MinGW.
+# No personal token is needed: uploads use CI_JOB_TOKEN.
+
+stages: [build, upload, release]
+
+workflow:
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+/
+    - if: $CI_PIPELINE_SOURCE == "web"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push"
+      changes:
+        - src/**/*
+        - Cargo.toml
+        - Cargo.lock
+        - assets/**/*
+        - .cargo/**/*
+        - .gitlab-ci.yml
+
+variables:
+  CARGO_HOME: "$CI_PROJECT_DIR/.cargo-home"
+  CARGO_TERM_COLOR: always
+  PACKAGE_URL: "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/cartella/${CI_COMMIT_TAG}"
+
+# Debian 11 (glibc 2.31): the Linux binary also runs on older distributions
+.rust:
+  image: rust:1-bullseye
+  cache:
+    key: cargo-$CI_JOB_NAME
+    paths:
+      - .cargo-home/registry/
+      - .cargo-home/git/
+
+linux:
+  extends: .rust
+  stage: build
+  script:
+    - cargo test --release
+    - cargo build --release
+    - NAME="cartella-${CI_COMMIT_TAG:-$CI_COMMIT_SHORT_SHA}-linux-x86_64"
+    - mkdir -p "dist/$NAME"
+    - cp target/release/cartella README.md LICENSE CHANGELOG.md "dist/$NAME/"
+    - |
+      cat > "dist/$NAME/cartella.sh" <<'SH'
+      #!/bin/bash
+      # Launch Cartella outside any conda environment (conda's libraries break the graphics).
+      unset LD_LIBRARY_PATH LD_PRELOAD CONDA_PREFIX CONDA_DEFAULT_ENV CONDA_SHLVL CONDA_PROMPT_MODIFIER CONDA_EXE CONDA_PYTHON_EXE
+      PATH=$(printf '%s' "$PATH" | tr ':' '\n' | grep -v -i -E 'conda|mamba|miniforge' | paste -sd: -)
+      export PATH
+      exec "$(dirname "$(readlink -f "$0")")/cartella" "$@"
+      SH
+    - chmod +x "dist/$NAME/cartella" "dist/$NAME/cartella.sh"
+    - tar -C dist -czf "dist/$NAME.tar.gz" "$NAME"
+    - rm -rf "dist/$NAME"
+  artifacts:
+    paths: [dist/]
+    expire_in: 1 week
+
+windows:
+  extends: .rust
+  stage: build
+  before_script:
+    - apt-get update -qq && apt-get install -y -qq gcc-mingw-w64-x86-64 zip > /dev/null
+    - rustup target add x86_64-pc-windows-gnu
+  script:
+    - cargo build --release --target x86_64-pc-windows-gnu
+    - NAME="cartella-${CI_COMMIT_TAG:-$CI_COMMIT_SHORT_SHA}-windows-x86_64"
+    - mkdir -p "dist/$NAME"
+    - cp target/x86_64-pc-windows-gnu/release/cartella.exe README.md LICENSE CHANGELOG.md "dist/$NAME/"
+    - (cd dist && zip -qr "$NAME.zip" "$NAME")
+    - rm -rf "dist/$NAME"
+  artifacts:
+    paths: [dist/]
+    expire_in: 1 week
+
+upload:
+  stage: upload
+  image: curlimages/curl:latest
+  rules:
+    - if: $CI_COMMIT_TAG
+  needs: [linux, windows]
+  script:
+    - cd dist
+    - sha256sum *.tar.gz *.zip > SHA256SUMS.txt
+    - |
+      for f in *.tar.gz *.zip SHA256SUMS.txt; do
+        echo "uploading $f"
+        curl --fail --silent --show-error --header "JOB-TOKEN: ${CI_JOB_TOKEN}" \
+             --upload-file "$f" "${PACKAGE_URL}/${f}"
+      done
+  artifacts:
+    paths: [dist/SHA256SUMS.txt]
+
+release:
+  stage: release
+  image: registry.gitlab.com/gitlab-org/release-cli:latest
+  rules:
+    - if: $CI_COMMIT_TAG
+  needs: [upload]
+  script:
+    # release notes: the CHANGELOG section of this version
+    - V="${CI_COMMIT_TAG#v}"
+    - awk -v v="$V" '/^## /{p = index($0, "[" v "]") > 0; next} p' CHANGELOG.md > notes.md
+    - |
+      if [ ! -s notes.md ]; then echo "Release ${CI_COMMIT_TAG}" > notes.md; fi
+    - cat notes.md
+  release:
+    tag_name: $CI_COMMIT_TAG
+    name: "Cartella $CI_COMMIT_TAG"
+    description: notes.md
+    assets:
+      links:
+        - name: "Windows x86-64 (zip)"
+          url: "${PACKAGE_URL}/cartella-${CI_COMMIT_TAG}-windows-x86_64.zip"
+          link_type: package
+        - name: "Linux x86-64 (tar.gz)"
+          url: "${PACKAGE_URL}/cartella-${CI_COMMIT_TAG}-linux-x86_64.tar.gz"
+          link_type: package
+        - name: "SHA256SUMS.txt"
+          url: "${PACKAGE_URL}/SHA256SUMS.txt"
+          link_type: other

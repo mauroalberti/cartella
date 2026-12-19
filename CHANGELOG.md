@@ -1,0 +1,38 @@
+# Changelog
+
+All notable changes to Cartella. Versions follow [Semantic Versioning](https://semver.org);
+the section of each version becomes the text of its release.
+
+## [0.1.0] — 2026-12-19
+
+First public release.
+
+### Browsing
+- Fast directory listing that keeps UNC paths (`\\server\share\…`); mapped drives are
+  shown as UNC; copy paths as native, forward-slash, Python raw string, quoted or name only
+- GIS datasets grouped with their sidecar files (shapefile, world files, .aux.xml…),
+  expandable rows; layers and tables inside GeoPackages; layers of QGIS projects
+  (.qgs, .qgz, .qlr) and ArcGIS Pro files (.aprx, .lyrx, .mapx) with their data sources
+- Folder tree, favorites, recent folders, split view, filter with wildcards, type-ahead
+- External disks and network mounts appear in the tree as soon as they are mounted
+
+### Previews and metadata (no GDAL)
+- Shapefile, GeoPackage, (Geo)Parquet / GeoArrow, GeoJSON, GeoTIFF / BigTIFF with
+  overviews, ASCII grids, XYZ points and grids, CSV / text with coordinate columns,
+  SEG-Y sections, LAS point clouds, PDF (first page), images
+- CRS code and name, record counts, raster size, valid / NoData cells, extent, location
+  on a world and a regional map
+- Zoom, pan, back and full extent; sharp re-drawing of vector and point data;
+  selectable color scales; values and attributes on hover, click to pin
+- Statistics and histograms (rasters, attribute fields, SEG-Y amplitudes); histograms
+  saved as PNG or SVG figures
+- Large rasters without overviews rendered on request, with time estimate and progress
+
+### Integration
+- Open in QGIS (single instance, all selected datasets; sanitized environment), or add to
+  the QGIS project already open through the bundled *Cartella Link* plugin
+- Open with RustGIS, SAGA GIS, GRASS GIS (import into a dedicated GRASS project)
+- Attribute tables exported to CSV (comma / semicolon / tab, UTF-8 BOM, X/Y for points)
+
+### Appearance
+- IBM Plex fonts, light and dark presets, accent color, background color or image

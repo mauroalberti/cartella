@@ -9,6 +9,14 @@ form, so every path you copy works for everyone.
 
 ![screenshot](docs/screenshot.png)
 
+## Download
+
+Ready-made binaries (Windows and Linux x86-64) are attached to each
+[release](https://gitlab.com/mauroalberti/cartella/-/releases). Unpack and run
+`cartella.exe` (Windows) or `cartella.sh` (Linux); nothing to install.
+The Windows executable is not code-signed yet: SmartScreen may ask for confirmation
+(*More info › Run anyway*).
+
 ## Features
 
 - The address bar shows the selected dataset (main file) or the current folder;
@@ -162,9 +170,9 @@ reproject data, or edit anything.
 The C runtime is linked statically (`.cargo/config.toml`), and SQLite is compiled in,
 so the exe has no DLL dependencies beyond Windows itself.
 
-**Without a local Rust install:** push the repository to GitHub. The included workflow
-(`.github/workflows/build.yml`) builds and tests on Windows and publishes
-`cartella.exe` as a build artifact (and attaches it to a release when you push a `v*` tag).
+**Without a local Rust install:** the CI pipelines build everything — GitLab
+(`.gitlab-ci.yml`, Windows cross-compiled with MinGW) and GitHub
+(`.github/workflows/build.yml`, native Windows build). See [RELEASING.md](RELEASING.md).
 
 Linux/macOS builds also work (`cargo build --release`).
 

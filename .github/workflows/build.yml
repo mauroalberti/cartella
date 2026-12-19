@@ -1,9 +1,14 @@
 name: build
 
+# push to main (code changes) / manual run: test and build Windows + Linux binaries
+# (downloadable from the run's "Artifacts"); tag vX.Y.Z: also publish a GitHub release.
+# With GitLab push mirroring the tags arrive here automatically.
+
 on:
   push:
     branches: [main]
     tags: ["v*"]
+    paths-ignore: ["**.md", "docs/**", "qgis_plugin/**", "tools/**"]
   workflow_dispatch:
 
 permissions:
@@ -17,15 +22,77 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Test
-        run: cargo test
-      - name: Build release
+        run: cargo test --release
+      - name: Build
         run: cargo build --release
+      - name: Package
+        shell: pwsh
+        run: |
+          $name = "cartella-$($env:GITHUB_REF_NAME -replace '/', '-')-windows-x86_64"
+          if ($env:GITHUB_REF_TYPE -ne 'tag') { $name = "cartella-$($env:GITHUB_SHA.Substring(0,8))-windows-x86_64" }
+          New-Item -ItemType Directory -Force "dist/$name" | Out-Null
+          Copy-Item target/release/cartella.exe, README.md, LICENSE, CHANGELOG.md "dist/$name/"
+          Compress-Archive -Path "dist/$name" -DestinationPath "dist/$name.zip"
+          Remove-Item -Recurse "dist/$name"
       - uses: actions/upload-artifact@v4
         with:
-          name: cartella-windows-x64
-          path: target/release/cartella.exe
-      - name: Attach to GitHub release
-        if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@v2
+          name: windows
+          path: dist/*.zip
+
+  linux:
+    # Ubuntu 22.04 (glibc 2.35): the binary runs on Debian 12, Ubuntu 22.04 and newer
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Test
+        run: cargo test --release
+      - name: Build
+        run: cargo build --release
+      - name: Package
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then V="$GITHUB_REF_NAME"; else V="${GITHUB_SHA::8}"; fi
+          NAME="cartella-$V-linux-x86_64"
+          mkdir -p "dist/$NAME"
+          cp target/release/cartella README.md LICENSE CHANGELOG.md "dist/$NAME/"
+          cat > "dist/$NAME/cartella.sh" <<'SH'
+          #!/bin/bash
+          # Launch Cartella outside any conda environment (conda's libraries break the graphics).
+          unset LD_LIBRARY_PATH LD_PRELOAD CONDA_PREFIX CONDA_DEFAULT_ENV CONDA_SHLVL CONDA_PROMPT_MODIFIER CONDA_EXE CONDA_PYTHON_EXE
+          PATH=$(printf '%s' "$PATH" | tr ':' '\n' | grep -v -i -E 'conda|mamba|miniforge' | paste -sd: -)
+          export PATH
+          exec "$(dirname "$(readlink -f "$0")")/cartella" "$@"
+          SH
+          chmod +x "dist/$NAME/cartella" "dist/$NAME/cartella.sh"
+          tar -C dist -czf "dist/$NAME.tar.gz" "$NAME"
+          rm -rf "dist/$NAME"
+      - uses: actions/upload-artifact@v4
         with:
-          files: target/release/cartella.exe
+          name: linux
+          path: dist/*.tar.gz
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums and release notes
+        run: |
+          cd dist && sha256sum *.zip *.tar.gz > SHA256SUMS.txt && cd ..
+          V="${GITHUB_REF_NAME#v}"
+          awk -v v="$V" '/^## /{p = index($0, "[" v "]") > 0; next} p' CHANGELOG.md > notes.md
+          [ -s notes.md ] || echo "Release $GITHUB_REF_NAME" > notes.md
+      - uses: softprops/action-gh-release@v2
+        with:
+          name: Cartella ${{ github.ref_name }}
+          body_path: notes.md
+          files: |
+            dist/*.zip
+            dist/*.tar.gz
+            dist/SHA256SUMS.txt
