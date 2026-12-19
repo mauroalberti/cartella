@@ -1,0 +1,124 @@
+<!-- Cartella: post per Blogger. Incollare nella vista "HTML" dell'editor di Blogger.
+     Le immagini sono caricate da https://gitlab.com/mauroalberti/cartella/-/raw/main/docs/img/
+     (cartella docs/img del repository). In alternativa caricarle in Blogger e sostituire gli src. -->
+
+<p>Cartella è un file browser per dati GIS, testi e file .dat, nello spirito del vecchio ArcCatalog: un solo eseguibile da circa 20 MB, nessuna installazione, nessuna dipendenza da GDAL. La prima versione, 0.1.0, è uscita oggi per Windows e Linux con licenza MIT.</p>
+
+<h2>Perché un altro browser</h2>
+
+<p>Chi lavora con dati geografici su dischi di rete passa molto tempo a cercare file, a capire cosa contengono e a copiarne i percorsi. Esplora risorse vede solo file sparsi; aprire QGIS per dare un'occhiata a un raster è lento; ArcCatalog non c'è più. Cartella nasce per colmare questo vuoto.</p>
+
+<p>Tre idee guidano il progetto:</p>
+<ul>
+  <li><b>Dataset, non file.</b> Uno shapefile è un solo oggetto, con .shx, .dbf, .prj e compagni raggruppati sotto; un GeoTIFF porta con sé world file, .aux.xml e .ovr.</li>
+  <li><b>I percorsi UNC restano UNC.</b> <code>\\server\share\...</code> non viene trasformato, e le unità mappate (<code>Z:\...</code>) vengono convertite nella loro forma UNC: un percorso copiato funziona per tutti i colleghi.</li>
+  <li><b>Veloce anche in rete.</b> Dei file si leggono solo le intestazioni; anteprime e statistiche si calcolano in background, senza bloccare la finestra.</li>
+</ul>
+
+<p>Il programma è scritto in Rust con egui, e legge da sé GeoTIFF, shapefile, GeoPackage, Parquet e gli altri formati, senza librerie esterne da installare.</p>
+
+<h2>La finestra principale</h2>
+
+<p>La finestra ha tre colonne: l'albero delle cartelle a sinistra, l'elenco dei dataset al centro, i dettagli del dataset selezionato a destra.</p>
+
+<div class="separator" style="clear: both; text-align: center;">
+  <a href="https://gitlab.com/mauroalberti/cartella/-/raw/main/docs/img/01_overview.png"><img src="https://gitlab.com/mauroalberti/cartella/-/raw/main/docs/img/01_overview.png" alt="Cartella: finestra principale con un DEM selezionato" style="max-width: 100%; height: auto;" /></a>
+</div>
+<p style="text-align: center;"><i>Figura 1. Un DEM selezionato: in alto i dati chiave (EPSG, dimensioni, celle valide e NoData), sotto l'anteprima con il valore della cella sotto il mouse.</i></p>
+
+<p>Alcune comodità pensate per l'uso quotidiano:</p>
+<ul>
+  <li>la barra degli indirizzi mostra il dataset selezionato; incollando un percorso in qualsiasi punto della finestra (Ctrl+V) ci si arriva subito;</li>
+  <li>i percorsi si copiano nel formato che serve: nativo, con le barre per Python o QGIS, come stringa raw <code>r"..."</code>, tra virgolette o solo il nome;</li>
+  <li>preferiti, cartelle recenti, filtro con caratteri jolly e ricerca digitando le prime lettere;</li>
+  <li>i dischi esterni e le cartelle di rete compaiono nell'albero appena vengono montati;</li>
+  <li>la vista divisa (<i>Split</i>) affianca due cartelle.</li>
+</ul>
+
+<div class="separator" style="clear: both; text-align: center;">
+  <a href="https://gitlab.com/mauroalberti/cartella/-/raw/main/docs/img/08_split_view.png"><img src="https://gitlab.com/mauroalberti/cartella/-/raw/main/docs/img/08_split_view.png" alt="Vista divisa con due cartelle affiancate" style="max-width: 100%; height: auto;" /></a>
+</div>
+<p style="text-align: center;"><i>Figura 2. La vista divisa, con due elenchi affiancati.</i></p>
+
+<h2>Anteprime senza GDAL</h2>
+
+<p>Ogni dataset riconosciuto ha un'anteprima, disegnata in background e navigabile con zoom, pan, <i>Back</i> e <i>Full extent</i>. I formati letti sono questi:</p>
+
+<table border="1" cellpadding="6" style="border-collapse: collapse; margin: 0 auto;">
+  <tr><th>Tipo</th><th>Formati</th></tr>
+  <tr><td>Raster</td><td>GeoTIFF e BigTIFF (con overview), ESRI ASCII grid, immagini</td></tr>
+  <tr><td>Vettoriali</td><td>Shapefile, GeoPackage, GeoJSON (anche NDJSON), (Geo)Parquet e GeoArrow</td></tr>
+  <tr><td>Punti</td><td>XYZ, CSV e testi con colonne di coordinate, nuvole LAS</td></tr>
+  <tr><td>Sottosuolo</td><td>Sezioni SEG-Y, log di pozzo LAS</td></tr>
+  <tr><td>Documenti</td><td>PDF (prima pagina), testi con rilevamento della codifica</td></tr>
+</table>
+
+<p>I raster a banda singola, come i DEM, sono colorati con una scala a scelta (Terrain, Viridis, Magma, Turbo e altre) e ombreggiati. I raster molto grandi e senza overview non vengono letti di colpo: Cartella stima il tempo necessario e calcola l'anteprima solo su richiesta, con barra di avanzamento.</p>
+
+<p>I file di punti meritano una nota. Un file .xyz su griglia regolare viene riconosciuto e mostrato come DEM; con punti sparsi si può scegliere fra la vista a punti e una superficie interpolata. Lo stesso vale per i CSV con colonne come x/y/z, lon/lat o Est/Nord/quota.</p>
+
+<table style="margin: 0 auto;"><tr>
+  <td style="vertical-align: top; text-align: center; padding: 6px;">
+    <a href="https://gitlab.com/mauroalberti/cartella/-/raw/main/docs/img/05_xyz_dem.png"><img src="https://gitlab.com/mauroalberti/cartella/-/raw/main/docs/img/05_xyz_dem.png" alt="File XYZ mostrato come DEM" style="max-width: 100%; height: auto;" /></a><br />
+    <i>Figura 3. Un file XYZ riconosciuto come griglia regolare 160 × 120 e mostrato come DEM.</i>
+  </td>
+  <td style="vertical-align: top; text-align: center; padding: 6px;">
+    <a href="https://gitlab.com/mauroalberti/cartella/-/raw/main/docs/img/06_geojson.png"><img src="https://gitlab.com/mauroalberti/cartella/-/raw/main/docs/img/06_geojson.png" alt="Anteprima di un GeoJSON di poligoni" style="max-width: 100%; height: auto;" /></a><br />
+    <i>Figura 4. Un GeoJSON di poligoni: CRS, numero di feature, tipo di geometria e campi.</i>
+  </td>
+</tr></table>
+
+<h2>Interrogare i dati</h2>
+
+<p>Passando il mouse sull'anteprima compare una piccola finestra con il valore della cella, la quota di un punto XYZ o gli attributi della feature; un clic la fissa, con un pulsante per copiarne il contenuto.</p>
+
+<p>La scheda <i>Statistics</i> calcola minimo, massimo, media, deviazione standard, mediana e istogramma. Per i raster la lettura avviene a blocchi su tutto il file; per shapefile, GeoPackage e Parquet le statistiche riguardano i campi degli attributi; per il SEG-Y le ampiezze. L'istogramma si salva come figura PNG o SVG, pronta per una relazione.</p>
+
+<div class="separator" style="clear: both; text-align: center;">
+  <a href="https://gitlab.com/mauroalberti/cartella/-/raw/main/docs/img/04_statistics.png"><img src="https://gitlab.com/mauroalberti/cartella/-/raw/main/docs/img/04_statistics.png" alt="Statistiche e istogramma di un DEM" style="max-width: 100%; height: auto;" /></a>
+</div>
+<p style="text-align: center;"><i>Figura 5. Statistiche complete di un DEM da 60.000 celle, con istogramma salvabile come figura.</i></p>
+
+<p>Le tabelle degli attributi (shapefile, dBase, GeoPackage, Parquet, GeoJSON) si esportano in CSV con virgola, punto e virgola o tabulazione, con BOM UTF-8 opzionale per Excel e colonne X/Y per i layer di punti.</p>
+
+<h2>Dentro GeoPackage e progetti</h2>
+
+<p>Un GeoPackage si apre come una cartella: il triangolo accanto al nome elenca layer e tabelle, ciascuno con tipo di geometria, e ognuno si seleziona e si visualizza da solo.</p>
+
+<div class="separator" style="clear: both; text-align: center;">
+  <a href="https://gitlab.com/mauroalberti/cartella/-/raw/main/docs/img/02_geopackage_layers.png"><img src="https://gitlab.com/mauroalberti/cartella/-/raw/main/docs/img/02_geopackage_layers.png" alt="Layer di un GeoPackage" style="max-width: 100%; height: auto;" /></a>
+</div>
+<p style="text-align: center;"><i>Figura 6. Il layer «faglie» dentro rilievi.gpkg: 250 multilinee in EPSG:32633.</i></p>
+
+<p>Lo stesso vale per i progetti QGIS (.qgs, .qgz, .qlr) e ArcGIS Pro (.aprx, .lyrx, .mapx). Cartella elenca i layer con il gruppo di appartenenza e segnala le sorgenti dati mancanti; selezionando un layer si vede l'anteprima del file a cui punta.</p>
+
+<div class="separator" style="clear: both; text-align: center;">
+  <a href="https://gitlab.com/mauroalberti/cartella/-/raw/main/docs/img/03_qgis_project.png"><img src="https://gitlab.com/mauroalberti/cartella/-/raw/main/docs/img/03_qgis_project.png" alt="Layer di un progetto QGIS" style="max-width: 100%; height: auto;" /></a>
+</div>
+<p style="text-align: center;"><i>Figura 7. Un progetto QGIS compresso: sei layer, di cui una sorgente non trovata.</i></p>
+
+<h2>Il passaggio a QGIS e agli altri GIS</h2>
+
+<p>Cartella serve a trovare e capire i dati; per lavorarci li passa al GIS giusto.</p>
+<ul>
+  <li><b>QGIS.</b> <i>Open</i> apre i dataset selezionati in QGIS. Con il plugin <i>Cartella Link</i>, installabile dal menu del programma, i layer finiscono invece nel progetto QGIS già aperto, compresi i singoli layer di un GeoPackage.</li>
+  <li><b>SAGA GIS e RustGIS.</b> Il menu <i>Open with...</i> apre il dataset nel programma, se è installato.</li>
+  <li><b>GRASS GIS.</b> Il dataset viene importato in un progetto GRASS dedicato, che si apre poi nell'interfaccia grafica.</li>
+</ul>
+
+<div class="separator" style="clear: both; text-align: center;">
+  <a href="https://gitlab.com/mauroalberti/cartella/-/raw/main/docs/img/07_open_with.png"><img src="https://gitlab.com/mauroalberti/cartella/-/raw/main/docs/img/07_open_with.png" alt="Menu Open with" style="max-width: 100%; height: auto;" /></a>
+</div>
+<p style="text-align: center;"><i>Figura 8. Il menu Open with... di un raster; le voci dei programmi non installati sono in grigio.</i></p>
+
+<h2>Scaricare e provare</h2>
+
+<p>I pacchetti pronti sono allegati alla release 0.1.0, su entrambe le piattaforme:</p>
+<ul>
+  <li><a href="https://gitlab.com/mauroalberti/cartella/-/releases">GitLab – mauroalberti/cartella</a></li>
+  <li><a href="https://github.com/mauroalberti/cartella/releases">GitHub – mauroalberti/cartella</a></li>
+</ul>
+
+<p>Non c'è nulla da installare. Su Windows si scompatta lo zip e si avvia <code>cartella.exe</code>; l'eseguibile non è ancora firmato, quindi SmartScreen può chiedere conferma (<i>Ulteriori informazioni › Esegui comunque</i>). Su Linux si scompatta il tar.gz e si avvia <code>cartella.sh</code>.</p>
+
+<p>Il codice è open source con licenza MIT. Segnalazioni, richieste e contributi sono benvenuti nelle issue del repository.</p>
