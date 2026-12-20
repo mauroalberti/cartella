@@ -3,6 +3,21 @@
 All notable changes to Cartella. Versions follow [Semantic Versioning](https://semver.org);
 the section of each version becomes the text of its release.
 
+## [0.2.0] — 2026-12-20
+
+### Added
+- Type filter next to the filter box: show only one type of dataset, kept while browsing
+- *Find datasets* (Ctrl+Shift+F): search a folder and its subfolders by dataset type and
+  by area (longitude / latitude box, overlapping or entirely inside, or the extent of the
+  selected dataset); results with CRS, description, extent, size and date, sortable,
+  click to show in the browser, export to CSV
+- `sample_data/`: the synthetic files used for tests and screenshots, described file by file
+
+### Changed
+- Sample data: names of real wells, municipalities and companies used by mistake inside
+  four files (and in `tools/make_samples.py`) replaced with invented ones; see
+  `sample_data/README.md`
+
 ## [0.1.0] — 2026-12-19
 
 First public release.

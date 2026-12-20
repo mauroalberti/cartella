@@ -1,0 +1,124 @@
+<!-- Cartella: Blogger post (English). Paste into the "HTML view" of the Blogger editor.
+     Images load from https://gitlab.com/mauroalberti/cartella/-/raw/main/docs/img/
+     (docs/img folder of the repository). Alternatively upload them to Blogger and replace the src values. -->
+
+<p>Cartella is a file browser for GIS data, text and .dat files, in the spirit of the old ArcCatalog: a single executable of about 20 MB, nothing to install, no GDAL dependency. Version 0.1.0, the first release, is out today for Windows and Linux under the MIT license. The code was written entirely by Claude, and so was this post (apart from minor edits).</p>
+
+<h2>Why another browser</h2>
+
+<p>Working with geodata on network drives means a lot of time spent finding files, figuring out what they contain and copying their paths. File Explorer only sees loose files; opening QGIS just to glance at a raster is slow; ArcCatalog is gone. Cartella was made to fill that gap.</p>
+
+<p>Three ideas drive the project:</p>
+<ul>
+  <li><b>Datasets, not files.</b> A shapefile is one item, with .shx, .dbf, .prj and friends grouped under it; a GeoTIFF carries its world file, .aux.xml and .ovr along.</li>
+  <li><b>UNC paths stay UNC.</b> <code>\\server\share\...</code> is left as it is, and mapped drives (<code>Z:\...</code>) are converted to their UNC form, so a copied path works for every colleague.</li>
+  <li><b>Fast, even over the network.</b> Only file headers are read; previews and statistics are computed in the background without freezing the window.</li>
+</ul>
+
+<p>The program is written in Rust with egui and reads GeoTIFF, shapefile, GeoPackage, Parquet and the other formats by itself, with no external libraries to install.</p>
+
+<h2>The main window</h2>
+
+<p>The window has three columns: the folder tree on the left, the list of datasets in the middle, and the details of the selected dataset on the right.</p>
+
+<div class="separator" style="clear: both; text-align: center;">
+  <a href="https://gitlab.com/mauroalberti/cartella/-/raw/main/docs/img/01_overview.png"><img src="https://gitlab.com/mauroalberti/cartella/-/raw/main/docs/img/01_overview.png" alt="Cartella main window with a DEM selected" style="max-width: 100%; height: auto;" /></a>
+</div>
+<p style="text-align: center;"><i>Figure 1. A DEM selected: key facts at the top (EPSG, size, valid and NoData cells), and below them the preview with the value of the cell under the mouse.</i></p>
+
+<p>A few conveniences for everyday work:</p>
+<ul>
+  <li>the address bar shows the selected dataset; pasting a path anywhere in the window (Ctrl+V) takes you straight there;</li>
+  <li>paths are copied in the format you need: native, with forward slashes for Python or QGIS, as a raw string <code>r"..."</code>, quoted, or the name only;</li>
+  <li>favorites, recent folders, a wildcard filter and type-ahead search;</li>
+  <li>external disks and network shares appear in the tree as soon as they are mounted;</li>
+  <li>the split view (<i>Split</i>) shows two folders side by side.</li>
+</ul>
+
+<div class="separator" style="clear: both; text-align: center;">
+  <a href="https://gitlab.com/mauroalberti/cartella/-/raw/main/docs/img/08_split_view.png"><img src="https://gitlab.com/mauroalberti/cartella/-/raw/main/docs/img/08_split_view.png" alt="Split view with two folders side by side" style="max-width: 100%; height: auto;" /></a>
+</div>
+<p style="text-align: center;"><i>Figure 2. The split view, with two lists side by side.</i></p>
+
+<h2>Previews without GDAL</h2>
+
+<p>Every recognized dataset gets a preview, drawn in the background and navigable with zoom, pan, <i>Back</i> and <i>Full extent</i>. These are the formats it reads:</p>
+
+<table border="1" cellpadding="6" style="border-collapse: collapse; margin: 0 auto;">
+  <tr><th>Type</th><th>Formats</th></tr>
+  <tr><td>Raster</td><td>GeoTIFF and BigTIFF (with overviews), ESRI ASCII grid, images</td></tr>
+  <tr><td>Vector</td><td>Shapefile, GeoPackage, GeoJSON (including NDJSON), (Geo)Parquet and GeoArrow</td></tr>
+  <tr><td>Points</td><td>XYZ, CSV and text files with coordinate columns, LAS point clouds</td></tr>
+  <tr><td>Subsurface</td><td>SEG-Y sections, LAS well logs</td></tr>
+  <tr><td>Documents</td><td>PDF (first page), text with encoding detection</td></tr>
+</table>
+
+<p>Single-band rasters such as DEMs are colored with a scale of your choice (Terrain, Viridis, Magma, Turbo and more) and hillshaded. Very large rasters without overviews are not read all at once: Cartella estimates the time needed and renders the preview only on request, with a progress bar.</p>
+
+<p>Point files deserve a note. An .xyz file on a regular grid is recognized and shown as a DEM; with scattered points you can switch between a point view and an interpolated surface. The same goes for CSV files with columns such as x/y/z, lon/lat or easting/northing/elevation.</p>
+
+<table style="margin: 0 auto;"><tr>
+  <td style="vertical-align: top; text-align: center; padding: 6px;">
+    <a href="https://gitlab.com/mauroalberti/cartella/-/raw/main/docs/img/05_xyz_dem.png"><img src="https://gitlab.com/mauroalberti/cartella/-/raw/main/docs/img/05_xyz_dem.png" alt="XYZ file shown as a DEM" style="max-width: 100%; height: auto;" /></a><br />
+    <i>Figure 3. An XYZ file recognized as a regular 160 × 120 grid and shown as a DEM.</i>
+  </td>
+  <td style="vertical-align: top; text-align: center; padding: 6px;">
+    <a href="https://gitlab.com/mauroalberti/cartella/-/raw/main/docs/img/06_geojson.png"><img src="https://gitlab.com/mauroalberti/cartella/-/raw/main/docs/img/06_geojson.png" alt="Preview of a polygon GeoJSON" style="max-width: 100%; height: auto;" /></a><br />
+    <i>Figure 4. A GeoJSON of polygons: CRS, feature count, geometry type and fields.</i>
+  </td>
+</tr></table>
+
+<h2>Querying the data</h2>
+
+<p>Hovering over the preview opens a small window with the cell value, the elevation of an XYZ point or the attributes of a feature; a click pins it, with a button to copy its content.</p>
+
+<p>The <i>Statistics</i> tab computes minimum, maximum, mean, standard deviation, median and a histogram. Rasters are read block by block across the whole file; for shapefiles, GeoPackages and Parquet the statistics cover the attribute fields; for SEG-Y, the amplitudes. The histogram can be saved as a PNG or SVG figure, ready for a report.</p>
+
+<div class="separator" style="clear: both; text-align: center;">
+  <a href="https://gitlab.com/mauroalberti/cartella/-/raw/main/docs/img/04_statistics.png"><img src="https://gitlab.com/mauroalberti/cartella/-/raw/main/docs/img/04_statistics.png" alt="Statistics and histogram of a DEM" style="max-width: 100%; height: auto;" /></a>
+</div>
+<p style="text-align: center;"><i>Figure 5. Full statistics of a 60,000-cell DEM, with a histogram that can be saved as a figure.</i></p>
+
+<p>Attribute tables (shapefile, dBase, GeoPackage, Parquet, GeoJSON) export to CSV with comma, semicolon or tab separators, an optional UTF-8 BOM for Excel, and X/Y columns for point layers.</p>
+
+<h2>Inside GeoPackages and projects</h2>
+
+<p>A GeoPackage opens like a folder: the triangle next to its name lists layers and tables, each with its geometry type, and each can be selected and previewed on its own.</p>
+
+<div class="separator" style="clear: both; text-align: center;">
+  <a href="https://gitlab.com/mauroalberti/cartella/-/raw/main/docs/img/02_geopackage_layers.png"><img src="https://gitlab.com/mauroalberti/cartella/-/raw/main/docs/img/02_geopackage_layers.png" alt="Layers of a GeoPackage" style="max-width: 100%; height: auto;" /></a>
+</div>
+<p style="text-align: center;"><i>Figure 6. The “faglie” (faults) layer inside rilievi.gpkg: 250 multilines in EPSG:32633.</i></p>
+
+<p>The same works for QGIS projects (.qgs, .qgz, .qlr) and ArcGIS Pro files (.aprx, .lyrx, .mapx). Cartella lists the layers with their groups and flags missing data sources; selecting a layer previews the file it points to.</p>
+
+<div class="separator" style="clear: both; text-align: center;">
+  <a href="https://gitlab.com/mauroalberti/cartella/-/raw/main/docs/img/03_qgis_project.png"><img src="https://gitlab.com/mauroalberti/cartella/-/raw/main/docs/img/03_qgis_project.png" alt="Layers of a QGIS project" style="max-width: 100%; height: auto;" /></a>
+</div>
+<p style="text-align: center;"><i>Figure 7. A compressed QGIS project: six layers, one with a missing source.</i></p>
+
+<h2>Handing data to QGIS and other GIS</h2>
+
+<p>Cartella is for finding and understanding data; to work on it, it hands the data to the right GIS.</p>
+<ul>
+  <li><b>QGIS.</b> <i>Open</i> opens the selected datasets in QGIS. With the <i>Cartella Link</i> plugin, installable from the program's menu, layers go into the QGIS project that is already open instead, including single layers of a GeoPackage.</li>
+  <li><b>SAGA GIS and RustGIS.</b> The <i>Open with...</i> menu opens the dataset in the program, if it is installed.</li>
+  <li><b>GRASS GIS.</b> The dataset is imported into a dedicated GRASS project, which then opens in the graphical interface.</li>
+</ul>
+
+<div class="separator" style="clear: both; text-align: center;">
+  <a href="https://gitlab.com/mauroalberti/cartella/-/raw/main/docs/img/07_open_with.png"><img src="https://gitlab.com/mauroalberti/cartella/-/raw/main/docs/img/07_open_with.png" alt="Open with menu" style="max-width: 100%; height: auto;" /></a>
+</div>
+<p style="text-align: center;"><i>Figure 8. The Open with... menu of a raster; programs that are not installed are greyed out.</i></p>
+
+<h2>Download and try it</h2>
+
+<p>Ready-made packages are attached to release 0.1.0 on both platforms:</p>
+<ul>
+  <li><a href="https://gitlab.com/mauroalberti/cartella/-/releases">GitLab – mauroalberti/cartella</a></li>
+  <li><a href="https://github.com/mauroalberti/cartella/releases">GitHub – mauroalberti/cartella</a></li>
+</ul>
+
+<p>There is nothing to install. On Windows, unzip the archive and run <code>cartella.exe</code>; the executable is not code-signed yet, so SmartScreen may ask for confirmation (<i>More info › Run anyway</i>). On Linux, unpack the tar.gz and run <code>cartella.sh</code>.</p>
+
+<p>The code is open source under the MIT license. Bug reports, requests and contributions are welcome in the repository's issues.</p>

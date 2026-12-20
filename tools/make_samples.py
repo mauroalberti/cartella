@@ -3,7 +3,7 @@ d = sys.argv[1]; os.makedirs(d, exist_ok=True); os.chdir(d)
 # Shapefile, ED50 UTM 33N ESRI WKT, cp1252 attributes
 w = shapefile.Writer("Pozzi_Basilicata", shapeType=shapefile.POINT, encoding="cp1252")
 w.field("NOME","C",40); w.field("PROF_M","N",10,1); w.field("ANNO","N",4,0); w.field("COMUNE","C",30)
-for i,(n,c) in enumerate([("Monte Alpi 1","Viggiano"),("Cerro Falcone 2","Marsicovetere"),("Tempa Rossa 3","Corleto Perticara"),("Pozzo Città 4","Potenza")]):
+for i,(n,c) in enumerate([("Pozzo Alfa 1","Valdoria"),("Pozzo Beta 2","Monteluce"),("Pozzo Gamma 3","Pianagrande"),("Pozzo Delta 4","Roccafina")]):
     w.point(570000+i*1500, 4460000+i*900); w.record(n, 2500.5+i*100, 1990+i, c)
 w.close()
 open("Pozzi_Basilicata.prj","w").write('PROJCS["ED_1950_UTM_Zone_33N",GEOGCS["GCS_European_1950",DATUM["D_European_1950",SPHEROID["International_1924",6378388.0,297.0]],PRIMEM["Greenwich",0.0],UNIT["Degree",0.0174532925199433]],PROJECTION["Transverse_Mercator"],PARAMETER["False_Easting",500000.0],PARAMETER["False_Northing",0.0],PARAMETER["Central_Meridian",15.0],PARAMETER["Scale_Factor",0.9996],PARAMETER["Latitude_Of_Origin",0.0],UNIT["Meter",1.0]]')
@@ -61,7 +61,7 @@ c.execute("INSERT INTO note(testo) VALUES('rilievo 2024')"); c.commit(); c.close
 # SEG-Y with EBCDIC header
 ascii_to_ebcdic = {}
 import codecs
-txt = "".join(f"C{l+1:2d} {('CLIENT DEMO  LINE VA-12  2D SURVEY VAL D AGRI' if l==0 else 'INLINE BYTES 189 CROSSLINE 193  CDP X 181 Y 185' if l==1 else ''):<76}" for l in range(40))
+txt = "".join(f"C{l+1:2d} {('CLIENT DEMO  LINE VA-12  2D SURVEY SYNTHETIC' if l==0 else 'INLINE BYTES 189 CROSSLINE 193  CDP X 181 Y 185' if l==1 else ''):<76}" for l in range(40))
 eb = txt.encode("cp037")
 ns, dt, ntr = 500, 2000, 120
 binh = bytearray(400)
@@ -88,8 +88,8 @@ for o,v in zip([179,187,195,203,211,219],[570100.0,570000.0,4460100.0,4460000.0,
 open("nuvola_drone.las","wb").write(h)
 # CSV ; and latin1 dat
 open("campioni_xrf.csv","w",encoding="utf-8").write("codice;x;y;SiO2;CaO\nC001;565000.5;4461000.2;12.3;45.1\nC002;565100.1;4461050.7;11.8;46.0\nC003;565210.9;4461120.4;13.1;44.2\n")
-open("profilo_quote.dat","wb").write("# profilo topografico - località Grumento\n".encode("latin-1")+b"".join(f"  {565000+i*10:.1f}  {4461000+i*5:.1f}  {600+i*0.7:.2f}\n".encode() for i in range(300)))
-open("README_dati.txt","w").write("Dati di esempio per Cartella.\nPercorso originale: \\\\fileserver\\geo\\progetti\\VA\n")
+open("profilo_quote.dat","wb").write("# profilo topografico - dati sintetici\n".encode("latin-1")+b"".join(f"  {565000+i*10:.1f}  {4461000+i*5:.1f}  {600+i*0.7:.2f}\n".encode() for i in range(300)))
+open("README_dati.txt","w").write("Synthetic sample data for Cartella: see README.md.\n")
 # File gdb
 os.makedirs("Concessione_VA.gdb", exist_ok=True)
 for i in range(1,8): open(f"Concessione_VA.gdb/a0000000{i}.gdbtable","wb").write(b"\0"*100)

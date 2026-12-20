@@ -76,6 +76,15 @@ The Windows executable is not code-signed yet: SmartScreen may ask for confirmat
 - **Identify**: click on the preview to read the attributes of a feature (shapefile,
   GeoPackage, GeoParquet — the feature is highlighted), the full row of a CSV point, X/Y/Z of
   XYZ points, the cell value of rasters / DEM surfaces, or the amplitude of SEG-Y samples
+- **Type filter**: the drop-down next to the filter box shows only one type of dataset
+  (Shapefile, GeoTIFF, GeoPackage…; folders stay visible), and stays active while you move
+  between folders
+- **Find datasets** (*Find…*, Ctrl+Shift+F): search a folder and its subfolders for datasets
+  of the chosen types and, optionally, those overlapping (or entirely inside) an area given
+  in longitude / latitude, or the extent of the selected dataset. Results list type,
+  folder, CRS, a short description, extent, size and date; a click shows the dataset in the
+  browser, a double-click opens it, *Export CSV…* writes the table (paths, CRS, native and
+  lon/lat extent, size, modification date)
 - **Export table…**: attribute tables of shapefiles / dBase, GeoPackage layers and (Geo)Parquet
   to CSV (comma, semicolon or tab; optional UTF-8 BOM for Excel; X/Y columns for point layers)
 - **Histogram figures**: *Save figure…* in the Statistics tab writes a PNG (1800 × 1120 px)
@@ -139,6 +148,11 @@ The Windows executable is not code-signed yet: SmartScreen may ask for confirmat
 What it deliberately does **not** do: read the content of File Geodatabases,
 reproject data, or edit anything.
 
+## Sample data
+
+[`sample_data/`](sample_data/) holds small synthetic files in every supported format, the
+same ones shown in the screenshots; its README describes each file.
+
 ## Keyboard
 
 | Key | Action |
@@ -146,6 +160,7 @@ reproject data, or edit anything.
 | Ctrl+C / Ctrl+Shift+C | Copy selected path(s) / with forward slashes |
 | Ctrl+V | Go to the path in the clipboard |
 | Ctrl+L / Ctrl+F | Address bar / filter |
+| Ctrl+Shift+F | Find datasets (type, area) |
 | Ctrl+D | Add current folder to favorites |
 | Enter, double-click | Open (folders: enter) |
 | Backspace, Alt+Up | Parent folder |
@@ -201,6 +216,9 @@ Stored by eframe in the user profile (on Windows under `%APPDATA%\Cartella`).
 | `src/meta/xyz.rs` | XYZ points / grids |
 | `src/meta/preview.rs` | geometry readers (shp, GeoPackage WKB), raster/SEG-Y/LAS previews |
 | `assets/world.bin` | Natural Earth 1:50m land and borders (public domain), simplified |
+| `src/find.rs` | dataset search (types, lon/lat box) and CSV export of the results |
+| `src/app/find_ui.rs` | *Find datasets* window and type filter |
+| `src/meta/extent.rs` | CRS, extent and one-line description of a dataset |
 | `src/meta/*` | metadata readers: shp/dbf, crs, gpkg, tiff, segy, text |
 
 ## License

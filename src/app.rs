@@ -10,6 +10,8 @@ use egui::{
     PointerButton, RichText, ScrollArea, Sense, TextEdit, TextStyle, TextWrapMode, Ui,
 };
 use egui_extras::{Column, TableBuilder};
+
+mod find_ui;
 use serde::{Deserialize, Serialize};
 
 use crate::meta::{self, preview::Visuals, Details};
@@ -91,6 +93,9 @@ pub struct Settings {
     pub sort_desc: bool,
     pub appearance: crate::theme::Appearance,
     pub ui_version: u32,
+    /// Last area used in Find datasets (west, south, east, north)
+    pub find_bbox: Option<[f64; 4]>,
+    pub find_relation: crate::meta::extent::Relation,
     pub open_gis_in_qgis: bool,
     pub qgis_path: String,
     pub split: bool,
@@ -118,6 +123,8 @@ impl Default for Settings {
             sort_desc: false,
             appearance: Default::default(),
             ui_version: 2,
+            find_bbox: None,
+            find_relation: Default::default(),
             open_gis_in_qgis: true,
             qgis_path: String::new(),
             split: false,
@@ -171,6 +178,7 @@ enum Action {
     Refresh,
     Regroup,
     RebuildView,
+    OpenFind,
 }
 
 /// Everything that belongs to one file pane (two of them in split view).
@@ -192,6 +200,8 @@ struct PaneState {
     cursor: Option<usize>,
     scroll_to: Option<usize>,
     filter: String,
+    /// Show only this data type (type label), folders excepted
+    type_filter: Option<String>,
     expanded: std::collections::HashSet<usize>,
     sel_sidecar: Option<(usize, usize)>,
     /// selected layer inside a GeoPackage / project row: (item, layer)
@@ -240,6 +250,8 @@ pub struct App {
     attr_cache: std::collections::HashMap<String, Result<Vec<(String, String)>, String>>,
     attr_pending: std::collections::HashSet<String>,
     save_dlg: Option<SaveDlg>,
+    /// Dataset search window
+    find: Option<find_ui::FindUi>,
     drives_checked: f64,
     /// Layers / tables inside GeoPackages and projects, listed when the row is expanded
     subs: std::collections::HashMap<PathBuf, SubState>,
@@ -350,6 +362,7 @@ impl App {
             attr_cache: Default::default(),
             attr_pending: Default::default(),
             save_dlg: None,
+            find: None,
             drives_checked: 0.0,
             subs: Default::default(),
             subs_tx: sb_tx,
@@ -875,6 +888,12 @@ impl App {
                 (s.show_hidden || !it.hidden)
                     && (!s.gis_only || it.is_dir || it.kind.is_gis())
                     && paths::filter_match(&it.name_lower, &self.ps.filter)
+                    && self
+                        .ps
+                        .type_filter
+                        .as_deref()
+                        .map(|t| it.kind == Kind::Folder || it.type_label == t)
+                        .unwrap_or(true)
             })
             .collect();
         let (key, desc) = (s.sort, s.sort_desc);
@@ -1641,6 +1660,7 @@ impl App {
                 self.ps.sel_sub = Some((i, k));
                 self.ps.cursor = Some(i);
             }
+            Action::OpenFind => self.open_find(),
             Action::RevealPath(p) => {
                 if let Some(dir) = p.parent() {
                     self.ps.pending_select = p.file_name().map(|n| n.to_string_lossy().into_owned());
@@ -1690,6 +1710,9 @@ impl App {
     fn handle_input(&mut self, ctx: &Context, actions: &mut Vec<Action>) {
         if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::L)) {
             self.focus_address = true;
+        }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::F)) {
+            actions.push(Action::OpenFind);
         }
         if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::F)) {
             self.focus_filter = true;
@@ -1879,6 +1902,13 @@ impl App {
             {
                 actions.push(Action::ToggleSplit);
             }
+            if ui
+                .add(Button::selectable(self.find.is_some(), "Find…"))
+                .on_hover_text("Find datasets by type and area in this folder and its subfolders (Ctrl+Shift+F)")
+                .clicked()
+            {
+                actions.push(Action::OpenFind);
+            }
 
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.menu_button("☰", |ui| {
@@ -1992,6 +2022,7 @@ impl App {
                 if fr.changed() {
                     actions.push(Action::RebuildView);
                 }
+                self.type_filter_combo(ui, actions);
                 if ui
                     .add(Button::new("⭐").frame_when_inactive(false))
                     .on_hover_text("Add current folder to favorites (Ctrl+D)")
@@ -2209,6 +2240,8 @@ impl App {
             ui.vertical_centered(|ui| {
                 let msg = if self.ps.items.is_empty() {
                     "Empty folder"
+                } else if self.ps.type_filter.is_some() && self.ps.filter.is_empty() {
+                    "No datasets of this type here"
                 } else {
                     "Nothing matches the current filter"
                 };
@@ -2738,6 +2771,7 @@ impl App {
                         ("Ctrl+V", "Paste a path anywhere to go there"),
                         ("Ctrl+L", "Edit address"),
                         ("Ctrl+F", "Filter"),
+                        ("Ctrl+Shift+F", "Find datasets (type, area)"),
                         ("Ctrl+D", "Add folder to favorites"),
                         ("Enter / double-click", "Open"),
                         ("Backspace, Alt+Up", "Parent folder"),
@@ -4237,7 +4271,7 @@ impl App {
                 .get(layer)
                 .map(|c| c.default_name.clone())
                 .unwrap_or_default(),
-            SaveKind::Figure { .. } => String::new(),
+            SaveKind::Figure { .. } | SaveKind::Find(_) => String::new(),
         };
         self.save_dlg = Some(SaveDlg {
             kind,
@@ -4263,6 +4297,7 @@ impl App {
         let title = match &d.kind {
             SaveKind::Table(_) => "Export table as CSV",
             SaveKind::Figure { .. } => "Save histogram figure",
+            SaveKind::Find(_) => "Export search results as CSV",
         };
         egui::Window::new(title)
             .open(&mut open)
@@ -4339,6 +4374,27 @@ impl App {
                                     ui.end_row();
                                 }
                             }
+                            SaveKind::Find(rows) => {
+                                ui.label("Rows");
+                                ui.label(fmt_int(rows.len() as u64));
+                                ui.end_row();
+                                ui.label("Separator");
+                                egui::ComboBox::from_id_salt("save_delim_find")
+                                    .selected_text(DELIMS[d.delim].1)
+                                    .width(380.0)
+                                    .show_ui(ui, |ui| {
+                                        for (i, (_, l)) in DELIMS.iter().enumerate() {
+                                            ui.selectable_value(&mut d.delim, i, *l);
+                                        }
+                                    });
+                                ui.end_row();
+                                ui.label("");
+                                ui.checkbox(
+                                    &mut d.bom,
+                                    "UTF-8 with BOM (accents shown correctly in Excel)",
+                                );
+                                ui.end_row();
+                            }
                             SaveKind::Figure { .. } => {
                                 ui.label("Format");
                                 ui.horizontal(|ui| {
@@ -4387,6 +4443,20 @@ impl App {
                 d.error = Some("The file already exists: click Overwrite to replace it".into());
             } else {
                 match &d.kind {
+                    SaveKind::Find(rows) => {
+                        match crate::find::to_csv(rows, &out, DELIMS[d.delim].0, d.bom) {
+                            Ok(()) => {
+                                self.set_status(format!(
+                                    "{} rows exported: {}",
+                                    rows.len(),
+                                    out.display()
+                                ));
+                                self.after_write(&out);
+                                return;
+                            }
+                            Err(e) => d.error = Some(format!("Cannot save: {e}")),
+                        }
+                    }
                     SaveKind::Figure { svg } => match crate::figure::save(svg, &out) {
                         Ok(()) => {
                             self.set_status(format!("Figure saved: {}", out.display()));
@@ -5435,6 +5505,8 @@ struct ExportChoice {
 enum SaveKind {
     Table(Vec<ExportChoice>),
     Figure { svg: String },
+    /// Results of a dataset search
+    Find(std::sync::Arc<Vec<crate::find::Row>>),
 }
 
 struct SaveDlg {
@@ -6432,6 +6504,7 @@ impl eframe::App for App {
                 }
             });
         self.appearance_window(ctx, &mut actions);
+        self.find_window(ctx, &mut actions);
         self.save_window(ctx);
         self.poll_job();
 

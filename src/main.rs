@@ -4,6 +4,7 @@ mod app;
 mod apps;
 mod background;
 mod figure;
+mod find;
 mod icons;
 mod launch;
 mod meta;

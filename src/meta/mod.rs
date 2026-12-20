@@ -2,6 +2,7 @@
 //! background thread and reads as little as possible.
 
 pub mod crs;
+pub mod extent;
 pub mod export;
 pub mod geojson;
 pub mod gpkg;
