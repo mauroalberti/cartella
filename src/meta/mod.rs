@@ -1,21 +1,21 @@
 //! Metadata extraction for the details panel. Everything here runs in a
 //! background thread and reads as little as possible.
 
-pub mod crs;
+pub use geocrs::crs;
 pub mod extent;
 pub mod export;
 pub mod geojson;
-pub mod gpkg;
+pub use geoformats::gpkg;
 pub mod parquet;
 pub mod pdf;
 pub mod pick;
 pub mod preview;
 pub mod project;
-pub mod segy;
-pub mod shp;
+pub use geoformats::segy;
+pub use geoformats::shp;
 pub mod stats;
-pub mod text;
-pub mod tiff;
+pub use geoformats::text;
+pub use geoformats::tiff;
 pub mod xyz;
 
 use std::path::{Path, PathBuf};

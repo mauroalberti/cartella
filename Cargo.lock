@@ -321,6 +321,8 @@ dependencies = [
  "egui",
  "egui_extras",
  "encoding_rs",
+ "geocrs",
+ "geoformats",
  "hayro",
  "image",
  "open",
@@ -1023,6 +1025,20 @@ dependencies = [
  "futures-task",
  "pin-project-lite",
  "slab",
+]
+
+[[package]]
+name = "geocrs"
+version = "0.1.0"
+
+[[package]]
+name = "geoformats"
+version = "0.1.0"
+dependencies = [
+ "chardetng",
+ "encoding_rs",
+ "geocrs",
+ "rusqlite",
 ]
 
 [[package]]

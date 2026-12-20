@@ -206,11 +206,11 @@ pub fn read_coord_points(
     d: Delim,
     c: &CoordCols,
     max_points: usize,
-) -> Result<super::xyz::Points, String> {
+) -> Result<crate::points::Points, String> {
     use std::io::BufRead;
     let f = File::open(path).map_err(|e| e.to_string())?;
     let r = std::io::BufReader::with_capacity(1 << 20, f.take(400 * 1024 * 1024));
-    let mut out = super::xyz::Points {
+    let mut out = crate::points::Points {
         pts: Vec::new(),
         skipped: 0,
         truncated: false,

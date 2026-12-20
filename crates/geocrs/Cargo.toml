@@ -1,0 +1,11 @@
+[package]
+name = "geocrs"
+version = "0.1.0"
+description = "Coordinate reference systems without PROJ: WKT / EPSG identification, inverse projections to longitude / latitude"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+# internal to Cartella for now
+publish = false
+
+[dependencies]

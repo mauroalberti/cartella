@@ -1,0 +1,15 @@
+[package]
+name = "geoformats"
+version = "0.1.0"
+description = "Read-only GIS file formats without GDAL: GeoTIFF headers, shapefile / dBase, GeoPackage, SEG-Y, delimited text and XYZ points"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+# internal to Cartella for now
+publish = false
+
+[dependencies]
+geocrs = { path = "../geocrs" }
+encoding_rs = "0.8"
+chardetng = "0.1"
+rusqlite = { version = "0.37", features = ["bundled"] }

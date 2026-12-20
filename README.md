@@ -210,7 +210,6 @@ Stored by eframe in the user profile (on Windows under `%APPDATA%\Cartella`).
 | `src/tree.rs` | sidebar folder tree |
 | `src/background.rs` | background image decoding, downscaling and blur |
 | `src/render.rs` | small software rasterizer, world basemap, locator maps, color ramps |
-| `src/proj.rs` | inverse map projections for the locator |
 | `src/meta/stats.rs` | statistics: streaming raster bands, attribute fields, SEG-Y amplitudes |
 | `src/meta/parquet.rs` | Parquet / GeoParquet reader |
 | `src/meta/xyz.rs` | XYZ points / grids |
@@ -219,7 +218,9 @@ Stored by eframe in the user profile (on Windows under `%APPDATA%\Cartella`).
 | `src/find.rs` | dataset search (types, lon/lat box) and CSV export of the results |
 | `src/app/find_ui.rs` | *Find datasets* window and type filter |
 | `src/meta/extent.rs` | CRS, extent and one-line description of a dataset |
-| `src/meta/*` | metadata readers: shp/dbf, crs, gpkg, tiff, segy, text |
+| `src/meta/*` | metadata, previews and statistics per dataset (uses the two crates below) |
+| `crates/geocrs` | geographic parameters: CRS from WKT / EPSG / name, inverse projections to lon/lat; no dependencies |
+| `crates/geoformats` | file formats: GeoTIFF headers, shapefile / dBase, GeoPackage, SEG-Y, delimited text, XYZ points; uses `geocrs` |
 
 ## License
 

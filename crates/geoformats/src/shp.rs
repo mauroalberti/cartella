@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use encoding_rs::Encoding;
 
-use super::crs::{self, CrsInfo};
+use geocrs::crs::{self, CrsInfo};
 
 #[derive(Clone, Debug)]
 pub struct ShpInfo {

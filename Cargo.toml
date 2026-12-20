@@ -7,7 +7,17 @@ license = "MIT"
 repository = "https://gitlab.com/mauroalberti/cartella"
 readme = "README.md"
 
+[workspace]
+members = ["crates/geocrs", "crates/geoformats"]
+
+[workspace.package]
+edition = "2021"
+license = "MIT"
+repository = "https://gitlab.com/mauroalberti/cartella"
+
 [dependencies]
+geocrs = { path = "crates/geocrs" }
+geoformats = { path = "crates/geoformats" }
 eframe = { version = "0.33", default-features = false, features = ["glow", "default_fonts", "persistence", "wayland", "x11"] }
 egui_extras = { version = "0.33" }
 serde = { version = "1", features = ["derive"] }

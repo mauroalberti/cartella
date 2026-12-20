@@ -9,7 +9,7 @@ mod icons;
 mod launch;
 mod meta;
 mod paths;
-mod proj;
+use geocrs::proj;
 mod qgis_link;
 mod render;
 mod scan;

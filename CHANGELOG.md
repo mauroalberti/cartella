@@ -3,6 +3,15 @@
 All notable changes to Cartella. Versions follow [Semantic Versioning](https://semver.org);
 the section of each version becomes the text of its release.
 
+## [Unreleased]
+
+### Changed
+- Internal: the geographic parameters (CRS from WKT / EPSG, inverse projections) and
+  the readers that do not draw (GeoTIFF headers, shapefile / dBase, GeoPackage, SEG-Y,
+  delimited text, XYZ points) moved to two crates of the workspace, `crates/geocrs`
+  and `crates/geoformats`; `geoformats` uses `geocrs`, never the reverse. No visible
+  change.
+
 ## [0.2.0] — 2026-12-20
 
 ### Added
