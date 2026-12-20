@@ -1037,8 +1037,11 @@ version = "0.1.0"
 dependencies = [
  "chardetng",
  "encoding_rs",
+ "flate2",
  "geocrs",
+ "roxmltree",
  "rusqlite",
+ "tiff 0.10.3",
 ]
 
 [[package]]

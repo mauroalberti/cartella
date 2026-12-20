@@ -56,6 +56,8 @@ pub struct Visuals {
     pub region: Option<ColorImage>,
     pub ll_bbox: Option<[f64; 4]>,
     pub location_note: Option<String>,
+    /// Mosaic re-rendered from its sources when the preview is zoomed
+    pub mosaic: Option<std::sync::Arc<super::mosaic::MosaicScene>>,
 }
 
 // ---------------------------------------------------------------- geometry model
@@ -601,8 +603,24 @@ pub fn render_raster_sized(
         label: "Value".into(),
         approx: scale > 1.0,
     });
-    let cell = (cell * scale).max(1e-9) as f32;
-    let relief = !is_u8;
+    shade(&grid, ow, oh, lo, hi, cell * scale, !is_u8)
+}
+
+/// Colour range of a value grid (2–98 % percentiles; full range for 8-bit data).
+pub fn value_range(grid: &[f32], is_u8: bool) -> Option<(f32, f32)> {
+    percentiles(
+        grid,
+        None,
+        if is_u8 { 0.0 } else { 0.02 },
+        if is_u8 { 1.0 } else { 0.98 },
+    )
+}
+
+/// Colour a single-band grid (NaN = transparent): ramp between `lo` and `hi`, with
+/// hillshade when `relief`. `cell` is the cell size in map units.
+pub fn shade(grid: &[f32], ow: usize, oh: usize, lo: f32, hi: f32, cell: f64, relief: bool) -> ColorImage {
+    let mut cv = Canvas::new(ow, oh, [0, 0, 0, 0]);
+    let cell = cell.max(1e-9) as f32;
     for oy in 0..oh {
         for ox in 0..ow {
             let v = grid[oy * ow + ox];
@@ -999,6 +1017,54 @@ pub fn tiff_image_ex(
     } else {
         String::new()
     };
+    Ok((img, note))
+}
+
+/// Pixel bytes above which an ERDAS image without overviews gets no automatic
+/// preview (every block has to be read).
+const HFA_MAX_PREVIEW_BYTES: u64 = 600 * 1024 * 1024;
+
+/// Preview of an ERDAS Imagine image: RGB from the first three bands when they are
+/// 8-bit, otherwise the first band with the colour ramp; sampled to about 1400 px.
+fn hfa_image(path: &Path, hi: &geoformats::hfa::ImgInfo) -> Result<(ColorImage, String), String> {
+    use geoformats::hfa::{self, PixelType};
+    let b0 = hi.bands.first().ok_or("no bands")?;
+    let (w, h) = (b0.width, b0.height);
+    let bytes = (w as u64 * h as u64 * b0.pixel_type.bits() as u64).div_ceil(8);
+    if bytes > HFA_MAX_PREVIEW_BYTES {
+        return Err(format!(
+            "{} × {} pixels, {} MB per band without overviews: too large for an automatic preview",
+            w,
+            h,
+            bytes / (1024 * 1024)
+        ));
+    }
+    let rgb = hi.bands.len() >= 3
+        && hi.bands[..3]
+            .iter()
+            .all(|b| b.pixel_type == PixelType::U8 && b.width == w && b.height == h);
+    let step = w.max(h).div_ceil(1400).max(1);
+    let nb = if rgb { 3 } else { 1 };
+    let mut vals = Vec::new();
+    let (mut sw, mut sh) = (0, 0);
+    for b in &hi.bands[..nb] {
+        let (v, ww, hh) = hfa::read_band_sampled(path, b, step)?;
+        vals.extend(v);
+        sw = ww;
+        sh = hh;
+    }
+    let cell = hi.transform().map(|t| t[1] * step as f64).unwrap_or(step as f64);
+    let nodata = if rgb { None } else { b0.nodata.map(|v| v as f32) };
+    let img = render_raster(&vals, sw, sh, nb, true, b0.pixel_type == PixelType::U8, nodata, cell);
+    let mut note = format!("{} × {} px", w, h);
+    if step > 1 {
+        note.push_str(&format!(" · shown 1:{step}"));
+    }
+    if rgb {
+        note.push_str(" · bands 1-2-3 as RGB");
+    } else if hi.bands.len() > 1 {
+        note.push_str(&format!(" · band 1 of {}", hi.bands.len()));
+    }
     Ok((img, note))
 }
 
@@ -1483,6 +1549,23 @@ pub fn visuals_ex(item: &Item, d: &Details, full: Option<&FullProgress>) -> Visu
                             let y1 = wf[5] - wf[3] / 2.0;
                             bbox = Some([x0, y1 + h as f64 * wf[3], x0 + w as f64 * wf[0], y1]);
                         }
+                    }
+                    Err(e) => v.preview_note = Some(format!("Preview not available: {e}")),
+                }
+            } else if let Some(m) = &r.mosaic {
+                let (img, g, scene, note) = super::mosaic::preview(m, 1400);
+                v.preview = Some(img);
+                v.preview_note = Some(note);
+                gpick = Some(g);
+                bbox = Some(m.bbox());
+                v.mosaic = Some(std::sync::Arc::new(scene));
+            } else if let Some(hi) = &r.hfa {
+                match hfa_image(&item.path, hi) {
+                    Ok((img, note)) => {
+                        v.preview = Some(img);
+                        v.preview_note = Some(note);
+                        gpick = take_grid();
+                        bbox = hi.bbox();
                     }
                     Err(e) => v.preview_note = Some(format!("Preview not available: {e}")),
                 }

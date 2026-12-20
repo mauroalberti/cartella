@@ -5,6 +5,7 @@ pub use geocrs::crs;
 pub mod extent;
 pub mod export;
 pub mod geojson;
+pub mod mosaic;
 pub use geoformats::gpkg;
 pub mod parquet;
 pub mod pdf;
@@ -27,6 +28,10 @@ pub struct RasterInfo {
     pub format: String,
     pub tiff: Option<tiff::TiffInfo>,
     pub ascii_header: Vec<(String, String)>,
+    /// ERDAS Imagine structure (.img)
+    pub hfa: Option<geoformats::hfa::ImgInfo>,
+    /// Mosaic (virtual, or read from a VRT)
+    pub mosaic: Option<std::sync::Arc<geoformats::mosaic::Mosaic>>,
     pub world_file: Option<[f64; 6]>,
     pub crs: Option<crs::CrsInfo>,
 }
@@ -47,6 +52,8 @@ pub struct FolderInfo {
     pub capped: bool,
     pub gdb_tables: Option<u64>,
     pub esri_grid: bool,
+    /// Counted inside a zip archive: all levels, uncompressed sizes.
+    pub in_archive: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -91,7 +98,23 @@ pub fn load(item: &Item) -> Details {
             Ok(g) => Details::GeoPackage(g),
             Err(e) => Details::Error(e),
         },
-        Kind::Raster if ext != "vrt" => {
+        Kind::Raster if ext == "vrt" => {
+            let m = match mosaic::get(p) {
+                Some(m) => Ok(m),
+                None => mosaic::load_vrt(p).map(std::sync::Arc::new),
+            };
+            match m {
+                Ok(m) => Details::Raster(mosaic_info(p, m)),
+                Err(e) => match text_or_none(p) {
+                    Details::Text(mut t) => {
+                        t.text = format!("<!-- Not shown as a mosaic: {e} -->\n{}", t.text);
+                        Details::Text(t)
+                    }
+                    d => d,
+                },
+            }
+        }
+        Kind::Raster => {
             Details::Raster(raster_info(p, &ext, item.type_label, &sidecars))
         }
         Kind::Seismic => match segy::read(p) {
@@ -185,11 +208,47 @@ fn folder_info(p: &Path, gdb: bool) -> FolderInfo {
     fi
 }
 
+fn mosaic_info(p: &Path, m: std::sync::Arc<geoformats::mosaic::Mosaic>) -> RasterInfo {
+    let crs = m
+        .wkt
+        .as_deref()
+        .and_then(crs::from_wkt)
+        .map(|mut c| {
+            if c.epsg.is_none() {
+                c.epsg = m.epsg;
+            }
+            c
+        })
+        .or_else(|| {
+            m.epsg.map(|code| crs::CrsInfo {
+                name: crs::epsg_name(code).unwrap_or_else(|| format!("EPSG:{code}")),
+                epsg: Some(code),
+                epsg_inferred: false,
+                wkt: String::new(),
+            })
+        });
+    RasterInfo {
+        format: if mosaic::is_virtual(p) {
+            mosaic::LABEL.into()
+        } else {
+            "GDAL VRT mosaic".into()
+        },
+        tiff: None,
+        ascii_header: vec![],
+        hfa: None,
+        mosaic: Some(m),
+        world_file: None,
+        crs,
+    }
+}
+
 fn raster_info(p: &Path, ext: &str, label: &str, sidecars: &[PathBuf]) -> RasterInfo {
     let mut ri = RasterInfo {
         format: label.to_string(),
         tiff: None,
         ascii_header: vec![],
+        hfa: None,
+        mosaic: None,
         world_file: None,
         crs: None,
     };
@@ -208,6 +267,31 @@ fn raster_info(p: &Path, ext: &str, label: &str, sidecars: &[PathBuf]) -> Raster
                 ri.tiff = Some(t);
             }
             Err(e) => ri.format = format!("TIFF (unreadable: {e})"),
+        }
+    }
+    if ext == "img" {
+        match geoformats::hfa::read(p) {
+            Ok(h) => {
+                ri.crs = h.wkt.as_deref().and_then(crs::from_wkt).map(|mut c| {
+                    if c.epsg.is_none() {
+                        c.epsg = h.epsg_hint;
+                        c.epsg_inferred = h.epsg_hint.is_some();
+                    }
+                    c
+                });
+                if ri.crs.is_none() {
+                    if let Some(code) = h.epsg_hint {
+                        ri.crs = Some(crs::CrsInfo {
+                            name: crs::epsg_name(code).unwrap_or_else(|| format!("EPSG:{code}")),
+                            epsg: Some(code),
+                            epsg_inferred: true,
+                            wkt: String::new(),
+                        });
+                    }
+                }
+                ri.hfa = Some(h);
+            }
+            Err(e) => ri.format = format!("ERDAS Imagine (unreadable: {e})"),
         }
     }
     if ext == "asc" {

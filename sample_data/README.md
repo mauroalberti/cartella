@@ -62,7 +62,16 @@ change. The previous version of the script remains visible in the repository his
 | `nuvola_drone.las` | LAS point cloud | header only |
 | `relazione.pdf` | PDF | 2 pages of placeholder text and a line |
 | `Concessione_VA.gdb` | File Geodatabase | empty placeholder tables (the content is not read) |
+| `quote_valdoria.img` | ERDAS Imagine | 300 × 200 Float32 grid, EPSG:32633 (WGS 84 / UTM 33N), RLE-compressed, NoData cells |
+| `ortho_monteluce.img` | ERDAS Imagine | 300 × 200 × 3 bands Byte (RGB gradients), Monte Mario / Italy zone 1 (EPSG:3003) |
+| `pendenze_int16.img` | ERDAS Imagine | 300 × 200 Int16 grid, WGS 84 geographic |
+| `dem_tiles_valdoria/tile_r*c*.tif` | GeoTIFF tiles | 9 tiles of 220 × 170 Float32 cells, 5 m, EPSG:25833, each with its own fractional origin and about 40 m of overlap with its neighbours, as many regional DEM deliveries; one tile empty, one with a hole, one with an irregular edge. Values are an analytic surface sampled at the cell centres, so mosaics can be checked against it |
+| `consegna_monteluce.zip` | Zip archive | some of the files above in `vector/` and `raster/` folders, for browsing inside archives |
 | `README_dati.txt`, `.hidden_cfg`, `02_Pozzi/` | other | text file, hidden file, empty folder |
+
+The three `.img` files, the zip archive and the `dem_tiles_valdoria` tiles were added on 20 December 2026. The
+`.img` files were written with GDAL (through rasterio) from analytic surfaces and
+gradients; Valdoria and Monteluce are invented names.
 
 To regenerate the first group of files: `python tools/make_samples.py <folder>`
 (needs numpy, pyshp and tifffile).

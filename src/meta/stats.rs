@@ -502,6 +502,23 @@ pub fn values_stats(vals: &[f32], nodata: Option<f32>, w: u64, h: u64) -> Stats 
     })
 }
 
+/// Statistics of every band of an ERDAS image, block by block at full resolution.
+pub fn hfa_stats(path: &Path, hi: &geoformats::hfa::ImgInfo) -> Result<Stats, String> {
+    let mut bands = Vec::new();
+    for b in hi.bands.iter().take(16) {
+        let mut a = Acc::new(b.nodata);
+        geoformats::hfa::for_each_value(path, b, |v| a.push(v))?;
+        bands.push(a.finish());
+    }
+    Ok(Stats::Raster(RasterStats {
+        source: "Full resolution".into(),
+        exact: true,
+        width: hi.width() as u64,
+        height: hi.height() as u64,
+        bands,
+    }))
+}
+
 pub fn segy_stats(path: &Path, s: &segy::SegyInfo) -> Result<Stats, String> {
     let bps = match s.format_code {
         1 | 2 | 5 => 4,
@@ -624,6 +641,10 @@ pub fn compute(item: &Item, d: &Details) -> Option<Result<Stats, String>> {
         Details::Raster(r) => {
             if let Some(t) = &r.tiff {
                 Some(tiff_stats(&item.path, t))
+            } else if let Some(hi) = &r.hfa {
+                Some(hfa_stats(&item.path, hi))
+            } else if let Some(m) = &r.mosaic {
+                Some(Ok(super::mosaic::stats(m)))
             } else if ext_of(&item.path) == "asc" {
                 Some(
                     super::preview::read_ascii_grid(&item.path)

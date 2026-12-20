@@ -70,6 +70,12 @@ pub fn raster_bbox(r: &RasterInfo) -> Option<[f64; 4]> {
         }
         return None;
     }
+    if let Some(h) = &r.hfa {
+        return h.bbox();
+    }
+    if let Some(m) = &r.mosaic {
+        return Some(m.bbox());
+    }
     // ESRI ASCII grid header
     let g = |k: &str| {
         r.ascii_header
@@ -177,6 +183,26 @@ pub fn of(item: &Item, d: &Details) -> Summary {
                 );
                 if let Some(ps) = t.pixel_scale {
                     s.info.push_str(&format!(" · pixel {}", short(ps[0])));
+                }
+            } else if let Some(m) = &r.mosaic {
+                s.info = format!(
+                    "{} × {} · mosaic of {} · pixel {}",
+                    int(m.width as u64),
+                    int(m.height as u64),
+                    m.sources.len(),
+                    short(m.res_x)
+                );
+            } else if let Some(h) = &r.hfa {
+                let b0 = &h.bands[0];
+                s.info = format!(
+                    "{} × {} · {} band(s) · {}",
+                    int(h.width() as u64),
+                    int(h.height() as u64),
+                    h.bands.len(),
+                    b0.pixel_type.name()
+                );
+                if let Some(t) = h.transform() {
+                    s.info.push_str(&format!(" · pixel {}", short(t[1])));
                 }
             } else {
                 s.info = r.format.clone();
@@ -351,6 +377,8 @@ mod tests {
         let r = RasterInfo {
             format: "ESRI ASCII Grid".into(),
             tiff: None,
+            hfa: None,
+            mosaic: None,
             ascii_header: vec![
                 ("ncols".into(), "10".into()),
                 ("nrows".into(), "5".into()),

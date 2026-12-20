@@ -30,8 +30,17 @@ enum DetMsg {
     Stats(u64, Option<Result<meta::stats::Stats, String>>),
     GpkgRows(u64, String, Result<meta::gpkg::TablePreview, String>),
     GpkgStats(u64, String, Result<meta::stats::Stats, String>),
-    Hires(u64, f32, egui::Vec2, bool, egui::ColorImage),
+    Hires(
+        u64,
+        f32,
+        egui::Vec2,
+        bool,
+        egui::ColorImage,
+        Option<std::sync::Arc<meta::pick::GridPick>>,
+    ),
     Attrs(u64, String, Result<Vec<(String, String)>, String>),
+    /// The dataset as read (the extracted copy, for members of a zip archive)
+    Item(u64, Item),
 }
 
 #[derive(Default)]
@@ -63,6 +72,28 @@ struct VisState {
     region: Option<egui::TextureHandle>,
     ll_bbox: Option<[f64; 4]>,
     location_note: Option<String>,
+    /// mosaic: zooming re-renders it from the sources
+    mosaic: Option<std::sync::Arc<meta::mosaic::MosaicScene>>,
+    /// values behind the sharp re-render of a zoomed mosaic
+    hires_grid: Option<std::sync::Arc<meta::pick::GridPick>>,
+}
+
+impl VisState {
+    /// Values for identify: the zoomed re-render when it matches the view.
+    fn pick_grid(&self, alt: bool) -> Option<std::sync::Arc<meta::pick::GridPick>> {
+        if !alt && self.zoom > 1.01 {
+            if let (Some(g), Some((_, z, c, a))) = (&self.hires_grid, &self.hires) {
+                if (*z - self.zoom).abs() < 1e-4 && (*c - self.center).length() < 1e-6 && !*a {
+                    return Some(g.clone());
+                }
+            }
+        }
+        if alt {
+            self.grid_alt.clone()
+        } else {
+            self.grid.clone()
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -179,6 +210,11 @@ enum Action {
     Regroup,
     RebuildView,
     OpenFind,
+    /// Build a virtual mosaic of these rasters (shown in `dir`)
+    MakeMosaic(PathBuf, Vec<Item>),
+    /// Save the mosaic at this (virtual) path as VRT or GeoTIFF
+    SaveMosaic(PathBuf),
+    CancelMosaicSave,
 }
 
 /// Everything that belongs to one file pane (two of them in split view).
@@ -252,6 +288,8 @@ pub struct App {
     save_dlg: Option<SaveDlg>,
     /// Dataset search window
     find: Option<find_ui::FindUi>,
+    /// Preview shown in its own (large) window instead of the details panel
+    preview_big: bool,
     drives_checked: f64,
     /// Layers / tables inside GeoPackages and projects, listed when the row is expanded
     subs: std::collections::HashMap<PathBuf, SubState>,
@@ -263,6 +301,8 @@ pub struct App {
     status_tx: std::sync::mpsc::Sender<String>,
     status_rx: std::sync::mpsc::Receiver<String>,
     job: Option<ExportJob>,
+    mosaic_build: Option<std::sync::mpsc::Receiver<(PathBuf, PathBuf, Result<geoformats::mosaic::Mosaic, String>)>>,
+    mosaic_job: Option<MosaicJob>,
     gpkg_stats: Option<Result<meta::stats::Stats, String>>,
     stats: Option<Result<meta::stats::Stats, String>>,
     stats_loading: bool,
@@ -363,6 +403,7 @@ impl App {
             attr_pending: Default::default(),
             save_dlg: None,
             find: None,
+            preview_big: false,
             drives_checked: 0.0,
             subs: Default::default(),
             subs_tx: sb_tx,
@@ -372,6 +413,8 @@ impl App {
             status_tx: st_tx,
             status_rx: st_rx,
             job: None,
+            mosaic_build: None,
+            mosaic_job: None,
             gpkg_stats: None,
             stats: None,
             stats_loading: false,
@@ -404,6 +447,7 @@ impl App {
             hover_rx,
         };
         app.detect_qgis();
+        std::thread::spawn(crate::vfs::clean_cache);
         app.detect_apps();
         app.load_background();
         crate::render::set_ramp(app.settings.ramp);
@@ -812,6 +856,8 @@ impl App {
                         region: v.region.map(|i| ctx.load_texture("loc_region", i, opts)),
                         ll_bbox: v.ll_bbox,
                         location_note: v.location_note,
+                        mosaic: v.mosaic,
+                        hires_grid: None,
                     });
                     if let (Some((z, c, h)), Some(vs)) = (kept, self.vis.as_mut()) {
                         vs.zoom = z;
@@ -820,7 +866,7 @@ impl App {
                         vs.last_change = 0.0;
                     }
                 }
-                DetMsg::Hires(gen, z, c, alt, img) if gen == self.det_gen => {
+                DetMsg::Hires(gen, z, c, alt, img, hg) if gen == self.det_gen => {
                     if let Some(vs) = self.vis.as_mut() {
                         let t = self.ctx.load_texture(
                             "preview_hires",
@@ -828,12 +874,16 @@ impl App {
                             egui::TextureOptions::LINEAR,
                         );
                         vs.hires = Some((t, z, c, alt));
+                        vs.hires_grid = hg;
                         vs.hires_req = None;
                     }
                 }
                 DetMsg::Attrs(gen, key, r) if gen == self.det_gen => {
                     self.attr_pending.remove(&key);
                     self.attr_cache.insert(key, r);
+                }
+                DetMsg::Item(gen, it) if gen == self.det_gen => {
+                    self.det_item = Some(it);
                 }
                 DetMsg::Stats(gen, st) if gen == self.det_gen => {
                     self.stats = st;
@@ -863,6 +913,11 @@ impl App {
             .map(|i| i.name.clone())
             .collect();
         self.ps.items = scan::group(self.ps.raw.clone(), self.settings.show_sidecars);
+        for it in &mut self.ps.items {
+            if it.kind == Kind::Raster && meta::mosaic::is_virtual(&it.path) {
+                it.type_label = meta::mosaic::LABEL;
+            }
+        }
         self.ps.expanded.clear();
         self.ps.sel_sidecar = None;
         self.ps.sel_sub = None;
@@ -983,7 +1038,10 @@ impl App {
             it.kind,
         );
         std::thread::spawn(move || {
-            let r = list_subs(&p, kind);
+            let r = match crate::vfs::real_path(&p) {
+                Ok(real) => list_subs(&real, kind),
+                Err(e) => Err(e),
+            };
             let _ = tx.send((p, r));
             ctx.request_repaint();
         });
@@ -1052,7 +1110,11 @@ impl App {
                 self.attr_pending.clear();
                 let (gen, tx, ctx) = (self.det_gen, self.det_tx.clone(), self.ctx.clone());
                 std::thread::spawn(move || {
-                    let d = meta::load(&item);
+                    let (real, d) = load_prepared(&item, u64::MAX);
+                    if real.path != item.path {
+                        let _ = tx.send(DetMsg::Item(gen, real.clone()));
+                    }
+                    let item = real;
                     let _ = tx.send(DetMsg::Details(gen, d.clone()));
                     ctx.request_repaint();
                     let v = meta::preview::visuals(&item, &d);
@@ -1136,15 +1198,25 @@ impl App {
         let Some(it) = self.ps.items.get(ii).cloned() else {
             return;
         };
-        if it.is_dir {
+        if it.is_dir || crate::vfs::is_browsable_zip(&it) {
             self.navigate(it.path, true);
+        } else if meta::mosaic::is_virtual(&it.path) {
+            if self.qgis.is_some() {
+                self.open_in_qgis(&[it.path]);
+            } else {
+                self.set_status("A virtual mosaic opens in QGIS, or save it first".into());
+            }
+        } else if it.kind == Kind::Archive && crate::vfs::inside(&it.path) {
+            self.set_status("Archives nested inside an archive cannot be browsed".into());
         } else if self.settings.open_gis_in_qgis
             && self.qgis.is_some()
             && crate::launch::qgis_default(&it)
         {
             self.open_in_qgis(&[it.path]);
         } else {
-            match crate::launch::open_path(&it.path) {
+            match crate::vfs::real_path(&it.path)
+                .and_then(|p| crate::launch::open_path(&p).map_err(|e| e.to_string()))
+            {
                 Ok(_) => self.set_status(format!("Opened {}", it.name)),
                 Err(e) => self.set_status(format!("Cannot open: {e}")),
             }
@@ -1162,7 +1234,8 @@ impl App {
         }
         let (tx, ctx) = (self.hover_tx.clone(), self.ctx.clone());
         std::thread::spawn(move || {
-            let d = meta::load(&item);
+            let key = item.path.clone();
+            let (item, d) = load_prepared(&item, HOVER_ZIP_MAX);
             let facts = hover_summary(&d);
             let text = match &d {
                 Details::Text(t) => Some(
@@ -1176,6 +1249,8 @@ impl App {
                 _ => None,
             };
             let img = match &d {
+                // a mosaic may be large: no preview just for a tooltip
+                Details::Raster(r) if r.mosaic.is_some() => None,
                 Details::Shapefile(_)
                 | Details::GeoPackage(_)
                 | Details::Raster(_)
@@ -1188,7 +1263,7 @@ impl App {
                 Details::GeoJson(_) => meta::preview::visuals(&item, &d).preview,
                 _ => None,
             };
-            let _ = tx.send((item.path, img, facts, text));
+            let _ = tx.send((key, img, facts, text));
             ctx.request_repaint();
         });
     }
@@ -1317,6 +1392,7 @@ impl App {
                 if let Some(e) = error {
                     self.ps.load_error = Some(e);
                 } else {
+                    self.add_virtual_mosaics();
                     self.regroup();
                     if let Some(name) = self.ps.pending_select.take() {
                         let nl = name.to_lowercase();
@@ -1370,7 +1446,14 @@ impl App {
         self.set_status(format!("Opening in {}…", app.name()));
         let (tx, ctx) = (self.status_tx.clone(), self.ctx.clone());
         std::thread::spawn(move || {
-            let msg = match crate::apps::open(app, &l, &items) {
+            // members of zip archives are extracted first
+            let items: Result<Vec<(PathBuf, bool)>, String> = items
+                .into_iter()
+                .map(|(p, r)| crate::vfs::real_path(&p).map(|p| (p, r)))
+                .collect();
+            let msg = match items.and_then(|items| {
+                crate::apps::open(app, &l, &items).map_err(|e| e.to_string())
+            }) {
                 Ok(m) => m,
                 Err(e) => format!("{}: {e}", app.name()),
             };
@@ -1396,6 +1479,46 @@ impl App {
         if files.is_empty() {
             return;
         }
+        // Members of zip archives: a running QGIS reads them in place through /vsizip/,
+        // a new QGIS gets the extracted copies.
+        // A virtual mosaic goes to QGIS as a VRT in the temporary folder.
+        let virt = |p: &PathBuf| -> Result<PathBuf, String> {
+            match meta::mosaic::get(p).filter(|_| !p.exists()) {
+                Some(m) => meta::mosaic::temp_vrt(p, &m),
+                None => Ok(p.clone()),
+            }
+        };
+        let mut uris2 = Vec::new();
+        let mut files2 = Vec::new();
+        for (u, f) in uris.iter().zip(files.iter()) {
+            match (virt(u), virt(f)) {
+                (Ok(u), Ok(f)) => {
+                    uris2.push(u);
+                    files2.push(f);
+                }
+                (Err(e), _) | (_, Err(e)) => {
+                    self.set_status(format!("Cannot open: {e}"));
+                    return;
+                }
+            }
+        }
+        let (uris, files) = (&uris2[..], &files2[..]);
+        let uris: Vec<PathBuf> = uris
+            .iter()
+            .map(|u| crate::vfs::vsi(u).unwrap_or_else(|| u.clone()))
+            .collect();
+        let uris = &uris[..];
+        let mut real = Vec::with_capacity(files.len());
+        for f in files {
+            match crate::vfs::real_path(f) {
+                Ok(r) => real.push(r),
+                Err(e) => {
+                    self.set_status(format!("Cannot open: {e}"));
+                    return;
+                }
+            }
+        }
+        let files = &real[..];
         if self.settings.qgis_link && crate::qgis_link::send(uris).is_ok() {
             self.set_status(format!(
                 "Sent {} dataset{} to the running QGIS",
@@ -1523,7 +1646,7 @@ impl App {
                 self.ctx.copy_text(t);
                 self.set_status(format!("Copied {what}"));
             }
-            Action::ShowInExplorer(p) => show_in_explorer(&p),
+            Action::ShowInExplorer(p) => show_in_explorer(&crate::vfs::outer(&p)),
             Action::AddFavorite(p) => self.add_favorite(p),
             Action::RemoveFavorite(i) => {
                 if i < self.settings.favorites.len() {
@@ -1566,7 +1689,7 @@ impl App {
                         }
                         _ => it.path.clone(),
                     };
-                    if it.path.exists() {
+                    if it.path.exists() || crate::vfs::inside(&it.path) {
                         self.open_in_qgis_ex(&[uri], &[it.path.clone()]);
                     }
                 }
@@ -1661,6 +1784,36 @@ impl App {
                 self.ps.cursor = Some(i);
             }
             Action::OpenFind => self.open_find(),
+            Action::MakeMosaic(dir, items) => self.make_mosaic(dir, items),
+            Action::SaveMosaic(p) => {
+                if let Some(m) = meta::mosaic::get(&p).or_else(|| {
+                    meta::mosaic::load_vrt(&p).ok().map(std::sync::Arc::new)
+                }) {
+                    let dir = p.parent().map(Path::to_path_buf).unwrap_or_default();
+                    let stem = p
+                        .file_stem()
+                        .map(|s| s.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| "mosaic".into());
+                    let vrt = meta::mosaic::is_virtual(&p);
+                    self.save_dlg = Some(SaveDlg {
+                        kind: SaveKind::Mosaic(m, p.clone()),
+                        dir,
+                        name: format!("{stem}.{}", if vrt { "vrt" } else { "tif" }),
+                        layer: 0,
+                        delim: 0,
+                        bom: false,
+                        xy: true,
+                        png: vrt,
+                        confirm: false,
+                        error: None,
+                    });
+                }
+            }
+            Action::CancelMosaicSave => {
+                if let Some(j) = &self.mosaic_job {
+                    j.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+            }
             Action::RevealPath(p) => {
                 if let Some(dir) = p.parent() {
                     self.ps.pending_select = p.file_name().map(|n| n.to_string_lossy().into_owned());
@@ -1686,7 +1839,9 @@ impl App {
                 self.ps.expanded.insert(i);
                 self.ps.sel_sidecar = Some((i, si));
             }
-            Action::OpenPath(p) => match crate::launch::open_path(&p) {
+            Action::OpenPath(p) => match crate::vfs::real_path(&p)
+                .and_then(|r| crate::launch::open_path(&r).map_err(|e| e.to_string()))
+            {
                 Ok(_) => self.set_status(format!("Opened {}", paths::display(&p))),
                 Err(e) => self.set_status(format!("Cannot open: {e}")),
             },
@@ -2710,6 +2865,18 @@ impl App {
                         ui.label(RichText::new(paths::human_size(total)).weak());
                         ui.add_space(6.0);
                         copy_buttons(ui, actions);
+                        let usable: Vec<Item> = sel
+                            .iter()
+                            .map(|&i| &self.ps.items[i])
+                            .filter(|it| meta::mosaic::usable(it))
+                            .cloned()
+                            .collect();
+                        if usable.len() >= 2 {
+                            if let Some(dir) = self.ps.cur_dir.clone() {
+                                ui.add_space(6.0);
+                                mosaic_button(ui, &dir, usable, self.mosaic_build.is_some(), "selected", actions);
+                            }
+                        }
                         ui.add_space(6.0);
                         for &i in sel.iter().take(200) {
                             ui.horizontal(|ui| {
@@ -2746,6 +2913,19 @@ impl App {
                 }
             }
             counts.sort_by(|a, b| b.2.cmp(&a.2));
+            let usable: Vec<Item> = self
+                .ps
+                .view
+                .iter()
+                .map(|&i| &self.ps.items[i])
+                // earlier mosaics saved here are not mosaicked again
+                .filter(|it| meta::mosaic::usable(it) && !it.name_lower.starts_with("mosaic_"))
+                .cloned()
+                .collect();
+            if usable.len() >= 2 {
+                mosaic_button(ui, &dir, usable, self.mosaic_build.is_some(), "in this folder", actions);
+                ui.add_space(8.0);
+            }
             Grid::new("folder_counts")
                 .num_columns(2)
                 .striped(true)
@@ -2915,8 +3095,18 @@ impl App {
                             .find(|(a, _)| a == k)
                             .and_then(|(_, v)| v.parse::<u64>().ok())
                     };
-                    match (g("ncols"), g("nrows")) {
-                        (Some(c), Some(rw)) => Some((c, rw, 1, "ASCII".to_string())),
+                    match (g("ncols"), g("nrows"), &r.hfa) {
+                        _ if r.mosaic.is_some() => {
+                            let m = r.mosaic.as_ref().unwrap();
+                            Some((m.width as u64, m.height as u64, 1, m.data_type.clone()))
+                        }
+                        (Some(c), Some(rw), _) => Some((c, rw, 1, "ASCII".to_string())),
+                        (_, _, Some(h)) => Some((
+                            h.width() as u64,
+                            h.height() as u64,
+                            h.bands.len() as u64,
+                            h.bands[0].pixel_type.name().to_string(),
+                        )),
                         _ => None,
                     }
                 };
@@ -2961,6 +3151,29 @@ impl App {
                             None,
                         ));
                     }
+                }
+                if let Some(m) = &r.mosaic {
+                    f.push(Fact::new(
+                        "Pixel size",
+                        format!("{} × {}", fmt_coord(m.res_x), fmt_coord(m.res_y)),
+                        None,
+                    ));
+                    f.push(Fact::new(
+                        "Sources",
+                        fmt_int(m.sources.len() as u64),
+                        Some(if m.aligned {
+                            "on one grid".to_string()
+                        } else {
+                            "resampled (bilinear)".to_string()
+                        }),
+                    ));
+                }
+                if let Some(m) = r.hfa.as_ref().and_then(|h| h.map.as_ref()) {
+                    f.push(Fact::new(
+                        "Pixel size",
+                        format!("{} × {}", fmt_coord(m.pixel_size[0]), fmt_coord(m.pixel_size[1])),
+                        (!m.units.is_empty()).then(|| m.units.clone()),
+                    ));
                 }
             }
             Details::Segy(s) => {
@@ -3215,7 +3428,10 @@ impl App {
                 push(vis_loc, Tab::Location);
                 push(true, Tab::Info);
                 push(
-                    r.tiff.is_some() || !r.ascii_header.is_empty(),
+                    r.tiff.is_some()
+                        || r.hfa.is_some()
+                        || r.mosaic.is_some()
+                        || !r.ascii_header.is_empty(),
                     Tab::Statistics,
                 );
                 push(r.crs.is_some(), Tab::Crs);
@@ -3290,10 +3506,28 @@ impl App {
         }
         path_line(ui, &it.path);
         copy_buttons(ui, actions);
+        if let Some(j) = self.mosaic_job.as_ref().filter(|j| j.src == it.path) {
+            let n = j.rows.load(std::sync::atomic::Ordering::Relaxed);
+            ui.horizontal(|ui| {
+                ui.add(
+                    egui::ProgressBar::new(n as f32 / j.total.max(1) as f32)
+                        .desired_width(220.0)
+                        .text(format!(
+                            "Writing {}",
+                            j.out.file_name().map(|n| n.to_string_lossy()).unwrap_or_default()
+                        )),
+                );
+                if ui.button("Cancel").clicked() {
+                    actions.push(Action::CancelMosaicSave);
+                }
+            });
+        }
         ui.horizontal_wrapped(|ui| {
             if self.qgis.is_some()
                 && crate::launch::qgis_can_open(it)
-                && it.path.exists()
+                && (it.path.exists()
+                    || crate::vfs::inside(&it.path)
+                    || meta::mosaic::is_virtual(&it.path))
                 && ui.button("🗺 Open in QGIS").clicked()
             {
                 actions.push(match (&it.sub, it.kind) {
@@ -3304,7 +3538,8 @@ impl App {
                     _ => Action::OpenInQgis(it.path.clone()),
                 });
             }
-            let default_label = if it.is_dir {
+            let browsable = it.is_dir || crate::vfs::is_browsable_zip(it);
+            let default_label = if browsable {
                 "📂 Open"
             } else if self.qgis.is_some() && crate::launch::qgis_can_open(it) {
                 "↗ Default app"
@@ -3313,7 +3548,7 @@ impl App {
             };
             if ui.button(default_label).clicked() {
                 actions.push(match ii {
-                    Some(i) if it.is_dir => Action::Open(i),
+                    Some(i) if browsable => Action::Open(i),
                     Some(i)
                         if !(self.settings.open_gis_in_qgis && crate::launch::qgis_default(it)) =>
                     {
@@ -3324,6 +3559,14 @@ impl App {
             }
             if ui.button("Show in Explorer").clicked() {
                 actions.push(Action::ShowInExplorer(it.path.clone()));
+            }
+            if matches!(details, Details::Raster(r) if r.mosaic.is_some())
+                && ui
+                    .button("💾 Save mosaic…")
+                    .on_hover_text("As a GDAL VRT (points to the rasters) or as one GeoTIFF")
+                    .clicked()
+            {
+                actions.push(Action::SaveMosaic(it.path.clone()));
             }
             let others: Vec<(crate::apps::ExtApp, bool)> = self
                 .ext_apps
@@ -3695,7 +3938,78 @@ impl App {
                 return;
             }
         }
-        self.tab_preview_visual(ui);
+        if self.preview_big {
+            ui.add_space(12.0);
+            ui.vertical_centered(|ui| {
+                ui.label(RichText::new("The preview is shown in its own window").weak());
+                ui.add_space(6.0);
+                if ui.button("Show it here again").clicked() {
+                    self.preview_big = false;
+                }
+            });
+            return;
+        }
+        self.tab_preview_visual(ui, false);
+    }
+
+    /// Large preview in a window of its own (a separate OS window where the platform
+    /// allows it, otherwise a window inside Cartella). It follows the selection.
+    fn preview_window(&mut self, ctx: &Context) {
+        if !self.preview_big {
+            return;
+        }
+        let name = self
+            .det_item
+            .as_ref()
+            .map(|i| match &i.sub {
+                Some(s) => format!("{} › {s}", i.name),
+                None => i.name.clone(),
+            })
+            .unwrap_or_default();
+        let title = if name.is_empty() {
+            "Cartella · Preview".to_string()
+        } else {
+            format!("{name} · Cartella")
+        };
+        let mut close = false;
+        ctx.show_viewport_immediate(
+            egui::ViewportId::from_hash_of("cartella_preview_window"),
+            egui::ViewportBuilder::default()
+                .with_title(title)
+                .with_inner_size([1100.0, 780.0])
+                .with_min_inner_size([480.0, 360.0]),
+            |ctx, _class| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(&name).strong());
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if ui
+                                .button("Back to the panel")
+                                .on_hover_text("Close this window (Esc)")
+                                .clicked()
+                            {
+                                close = true;
+                            }
+                        });
+                    });
+                    ui.add_space(4.0);
+                    if self.vis.is_some() {
+                        self.tab_preview_visual(ui, true);
+                    } else {
+                        ui.add_space(40.0);
+                        ui.vertical_centered(|ui| {
+                            ui.label(RichText::new("No preview for the selected item").weak());
+                        });
+                    }
+                });
+                if ctx.input(|i| i.viewport().close_requested() || i.key_pressed(Key::Escape)) {
+                    close = true;
+                }
+            },
+        );
+        if close {
+            self.preview_big = false;
+        }
     }
 
     fn text_table_or_text(&mut self, ui: &mut Ui, t: &meta::text::TextInfo) {
@@ -3710,7 +4024,7 @@ impl App {
         }
     }
 
-    fn tab_preview_visual(&mut self, ui: &mut Ui) {
+    fn tab_preview_visual(&mut self, ui: &mut Ui, big: bool) {
         let Some(vs) = &self.vis else { return };
         if vs.loading {
             ui.horizontal(|ui| {
@@ -3762,7 +4076,13 @@ impl App {
             self.rerender_pending = true;
             self.ctx.request_repaint();
         }
-        self.preview_viewer(ui, use_alt);
+        // in its own window the preview takes the height left for it (notes below)
+        let max_h = if big {
+            (ui.available_height() - 56.0).max(200.0)
+        } else {
+            520.0
+        };
+        self.preview_viewer(ui, use_alt, max_h, big);
         self.picked_panel(ui);
         let vs = VisPreviewNotes {
             alt_note,
@@ -3794,7 +4114,7 @@ impl App {
 
     /// Preview image with zoom (wheel, +/−, double-click to fit) and pan (drag).
     /// Vector previews are re-rendered sharply at the current zoom.
-    fn preview_viewer(&mut self, ui: &mut Ui, use_alt: bool) {
+    fn preview_viewer(&mut self, ui: &mut Ui, use_alt: bool, max_h: f32, big: bool) {
         let now = ui.input(|i| i.time);
         let (tx, gen, ctx) = (self.det_tx.clone(), self.det_gen, self.ctx.clone());
         let show_hover = self
@@ -3825,13 +4145,21 @@ impl App {
             vs.scene.clone()
         };
         let vector = scene.is_some();
-        let max_zoom = if vector { 256.0 } else { 16.0 };
+        let mosaic = if use_alt { None } else { vs.mosaic.clone() };
+        // vector data and mosaics are drawn again, sharp, when zoomed
+        let sharp = vector || mosaic.is_some();
+        let max_zoom = match &mosaic {
+            Some(m) => m.max_zoom().max(16.0),
+            None if vector => 256.0,
+            None => 16.0,
+        };
         let mut changed = false;
         let mut went_back = false;
         let mut click: Option<(egui::Vec2, f32)> = None;
         let mut hover: Option<(egui::Vec2, f32, egui::Pos2)> = None;
         let mut pin_close = false;
         let mut pin_copy: Option<String> = None;
+        let mut pop_out = false;
         let picked_mark = self
             .picked
             .as_ref()
@@ -3849,8 +4177,8 @@ impl App {
                 let sz = tex.size_vec2();
                 let mut w = ui.available_width();
                 let mut h = w * sz.y / sz.x;
-                if h > 520.0 {
-                    h = 520.0;
+                if h > max_h {
+                    h = max_h;
                     w = h * sz.x / sz.y;
                 }
                 let (rect, resp) =
@@ -3911,7 +4239,7 @@ impl App {
                 );
                 let painter = ui.painter_at(rect);
                 painter.image(tex.id(), rect, uv, Color32::WHITE);
-                if vector && vs.zoom > 1.01 {
+                if sharp && vs.zoom > 1.01 {
                     if let Some((ht, hz, hc, ha)) = &vs.hires {
                         if (*hz - vs.zoom).abs() < 1e-4
                             && (*hc - vs.center).length() < 1e-6
@@ -4069,6 +4397,18 @@ impl App {
                 let y = rect.top() + 6.0;
                 let full = vs.zoom <= 1.0001;
                 let can_back = !vs.history.is_empty();
+                if !big {
+                    let bw = 58.0;
+                    x -= bw;
+                    let r = egui::Rect::from_min_size(egui::pos2(x, y), egui::vec2(bw, bh));
+                    let b = ui
+                        .put(r, |ui: &mut Ui| ui.add(Button::new(RichText::new("Enlarge").small())))
+                        .on_hover_text("Show the preview large, in a window of its own");
+                    if b.clicked() {
+                        pop_out = true;
+                    }
+                    x -= 8.0;
+                }
                 for label in ["Full extent", "Back", "−", "+"] {
                     let bw = match label {
                         "Full extent" => 74.0,
@@ -4118,11 +4458,7 @@ impl App {
                 } else {
                     vs.scene.clone()
                 },
-                if use_alt {
-                    vs.grid_alt.clone()
-                } else {
-                    vs.grid.clone()
-                },
+                vs.pick_grid(use_alt),
             )
         });
         if changed && !went_back && (vs.zoom, vs.center) != before {
@@ -4139,8 +4475,8 @@ impl App {
             vs.last_change = now;
             ctx.request_repaint_after(std::time::Duration::from_millis(260));
         }
-        // Sharp re-render of vector data once the user stops zooming / panning
-        if vector && vs.zoom > 1.01 && now - vs.last_change > 0.22 {
+        // Sharp re-render of vector data / mosaics once the user stops zooming / panning
+        if sharp && vs.zoom > 1.01 && now - vs.last_change > 0.22 {
             let key = (vs.zoom, vs.center, use_alt);
             let have = vs
                 .hires
@@ -4149,12 +4485,20 @@ impl App {
                 .unwrap_or(false);
             if !have && vs.hires_req != Some(key) {
                 vs.hires_req = Some(key);
-                let scene = scene.unwrap();
                 let (z, c, alt) = key;
+                let mosaic = mosaic.clone();
                 std::thread::spawn(move || {
                     let half = 0.5 / z as f64;
-                    let img = scene.render(z as f64, c.x as f64 - half, c.y as f64 - half);
-                    let _ = tx.send(DetMsg::Hires(gen, z, c, alt, img));
+                    let (u0, v0) = (c.x as f64 - half, c.y as f64 - half);
+                    let (img, grid) = match (mosaic, scene) {
+                        (Some(m), _) => {
+                            let (img, g) = m.render(z as f64, u0, v0);
+                            (img, Some(std::sync::Arc::new(g)))
+                        }
+                        (None, Some(sc)) => (sc.render(z as f64, u0, v0), None),
+                        (None, None) => return,
+                    };
+                    let _ = tx.send(DetMsg::Hires(gen, z, c, alt, img, grid));
                     ctx.request_repaint();
                 });
             }
@@ -4165,6 +4509,9 @@ impl App {
         if pin_close {
             self.picked = None;
         }
+        if pop_out {
+            self.preview_big = true;
+        }
         if let Some(t) = pin_copy {
             self.ctx.copy_text(t);
         }
@@ -4172,8 +4519,10 @@ impl App {
         match hover {
             Some((uv, tol, pos)) => {
                 let (scene, grid) = match self.vis.as_ref() {
-                    Some(v) if use_alt => (v.scene_alt.clone(), v.grid_alt.clone()),
-                    Some(v) => (v.scene.clone(), v.grid.clone()),
+                    Some(v) => (
+                        if use_alt { v.scene_alt.clone() } else { v.scene.clone() },
+                        v.pick_grid(use_alt),
+                    ),
                     None => (None, None),
                 };
                 let moved = pos.distance(self.hover_rest.0) > 1.5;
@@ -4271,7 +4620,7 @@ impl App {
                 .get(layer)
                 .map(|c| c.default_name.clone())
                 .unwrap_or_default(),
-            SaveKind::Figure { .. } | SaveKind::Find(_) => String::new(),
+            SaveKind::Figure { .. } | SaveKind::Find(_) | SaveKind::Mosaic(..) => String::new(),
         };
         self.save_dlg = Some(SaveDlg {
             kind,
@@ -4298,6 +4647,7 @@ impl App {
             SaveKind::Table(_) => "Export table as CSV",
             SaveKind::Figure { .. } => "Save histogram figure",
             SaveKind::Find(_) => "Export search results as CSV",
+            SaveKind::Mosaic(..) => "Save mosaic",
         };
         egui::Window::new(title)
             .open(&mut open)
@@ -4395,6 +4745,46 @@ impl App {
                                 );
                                 ui.end_row();
                             }
+                            SaveKind::Mosaic(m, _) => {
+                                ui.label("Format");
+                                ui.vertical(|ui| {
+                                    let before = d.png;
+                                    ui.radio_value(
+                                        &mut d.png,
+                                        true,
+                                        "GDAL VRT: a small text file that points to the rasters (no pixels copied)",
+                                    );
+                                    ui.radio_value(
+                                        &mut d.png,
+                                        false,
+                                        format!(
+                                            "GeoTIFF: one file, Float32, tiled, Deflate, with overviews (about {} uncompressed)",
+                                            paths::human_size(m.width as u64 * m.height as u64 * 4)
+                                        ),
+                                    );
+                                    if d.png != before {
+                                        let stem = Path::new(&d.name)
+                                            .file_stem()
+                                            .map(|s| s.to_string_lossy().into_owned())
+                                            .unwrap_or_default();
+                                        d.name =
+                                            format!("{stem}.{}", if d.png { "vrt" } else { "tif" });
+                                        d.confirm = false;
+                                    }
+                                });
+                                ui.end_row();
+                                ui.label("");
+                                ui.label(
+                                    RichText::new(if d.png {
+                                        "Paths of rasters in the same folder (or below) are written relative to the VRT. QGIS and GDAL open it like a single raster."
+                                    } else {
+                                        "The pixels are resampled on the mosaic grid now, as shown in the preview."
+                                    })
+                                    .weak()
+                                    .small(),
+                                );
+                                ui.end_row();
+                            }
                             SaveKind::Figure { .. } => {
                                 ui.label("Format");
                                 ui.horizontal(|ui| {
@@ -4443,6 +4833,43 @@ impl App {
                 d.error = Some("The file already exists: click Overwrite to replace it".into());
             } else {
                 match &d.kind {
+                    SaveKind::Mosaic(m, src) => {
+                        if d.png {
+                            match std::fs::write(&out, m.to_vrt(&out)) {
+                                Ok(()) => {
+                                    self.set_status(format!("Mosaic saved as VRT: {}", out.display()));
+                                    self.after_write(&out);
+                                    return;
+                                }
+                                Err(e) => d.error = Some(format!("Cannot save: {e}")),
+                            }
+                        } else {
+                            if self.mosaic_job.is_some() {
+                                d.error = Some("Another mosaic is being written".into());
+                                self.save_dlg = Some(d);
+                                return;
+                            }
+                            let rows = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+                            let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+                            let (tx, rx) = std::sync::mpsc::channel();
+                            let (m2, o2, r2, c2, ctx2) =
+                                (m.clone(), out.clone(), rows.clone(), cancel.clone(), self.ctx.clone());
+                            std::thread::spawn(move || {
+                                let r = geoformats::gtiff_write::write_mosaic(&m2, &o2, &r2, &c2);
+                                let _ = tx.send(r);
+                                ctx2.request_repaint();
+                            });
+                            self.mosaic_job = Some(MosaicJob {
+                                src: src.clone(),
+                                out,
+                                rows,
+                                total: m.height as u64,
+                                cancel,
+                                rx,
+                            });
+                            return;
+                        }
+                    }
                     SaveKind::Find(rows) => {
                         match crate::find::to_csv(rows, &out, DELIMS[d.delim].0, d.bom) {
                             Ok(()) => {
@@ -4522,6 +4949,131 @@ impl App {
         }
         self.ctx
             .request_repaint_after(std::time::Duration::from_secs(3));
+    }
+
+    /// Virtual mosaics placed in the current folder join its listing.
+    fn add_virtual_mosaics(&mut self) {
+        let Some(dir) = self.ps.cur_dir.clone() else {
+            return;
+        };
+        for p in meta::mosaic::in_dir(&dir) {
+            if self.ps.raw.iter().any(|r| r.path == p) {
+                continue;
+            }
+            self.ps.raw.push(scan::RawEntry {
+                name: p
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default(),
+                path: p.clone(),
+                is_dir: false,
+                size: 0,
+                modified: Some(std::time::SystemTime::now()),
+                hidden: false,
+            });
+        }
+    }
+
+    fn make_mosaic(&mut self, dir: PathBuf, items: Vec<Item>) {
+        if self.mosaic_build.is_some() {
+            return;
+        }
+        let vpath = meta::mosaic::new_path(&dir);
+        self.set_status(format!("Building a mosaic of {} rasters…", items.len()));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let ctx = self.ctx.clone();
+        std::thread::spawn(move || {
+            let r = meta::mosaic::build(&items);
+            let _ = tx.send((dir, vpath, r));
+            ctx.request_repaint();
+        });
+        self.mosaic_build = Some(rx);
+    }
+
+    fn poll_mosaic(&mut self) {
+        if let Some(rx) = &self.mosaic_build {
+            match rx.try_recv() {
+                Ok((dir, vpath, r)) => {
+                    self.mosaic_build = None;
+                    match r {
+                        Ok(m) => {
+                            let left = m.skipped.len();
+                            let msg = format!(
+                                "Virtual mosaic of {} rasters, {} × {} cells{}: save it (VRT or GeoTIFF) to keep it",
+                                m.sources.len(),
+                                fmt_int(m.width as u64),
+                                fmt_int(m.height as u64),
+                                if left > 0 {
+                                    format!(" ({left} left out: see Info)")
+                                } else {
+                                    String::new()
+                                }
+                            );
+                            meta::mosaic::register(&vpath, std::sync::Arc::new(m));
+                            let name = vpath
+                                .file_name()
+                                .map(|n| n.to_string_lossy().into_owned())
+                                .unwrap_or_default();
+                            for other in [false, true] {
+                                let run = |app: &mut Self| {
+                                    if app.ps.cur_dir.as_deref() == Some(dir.as_path()) && !app.ps.loading {
+                                        app.add_virtual_mosaics();
+                                        app.regroup();
+                                        if !other {
+                                            if let Some(ii) =
+                                                app.ps.items.iter().position(|it| it.name == name)
+                                            {
+                                                app.select_only(ii);
+                                            }
+                                        }
+                                    }
+                                };
+                                if other {
+                                    if self.settings.split {
+                                        self.in_other(run);
+                                    }
+                                } else {
+                                    run(self);
+                                }
+                            }
+                            self.set_status(msg);
+                        }
+                        Err(e) => self.set_status(format!("No mosaic: {e}")),
+                    }
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    self.ctx
+                        .request_repaint_after(std::time::Duration::from_millis(200));
+                }
+                Err(_) => self.mosaic_build = None,
+            }
+        }
+        if let Some(job) = &self.mosaic_job {
+            match job.rx.try_recv() {
+                Ok(r) => {
+                    let out = job.out.clone();
+                    self.mosaic_job = None;
+                    match r {
+                        Ok(()) => {
+                            self.set_status(format!("Mosaic saved as GeoTIFF: {}", out.display()));
+                            self.after_write(&out);
+                        }
+                        Err(e) => self.set_status(format!("Mosaic not saved: {e}")),
+                    }
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    let n = job.rows.load(std::sync::atomic::Ordering::Relaxed);
+                    self.status = format!(
+                        "Writing the mosaic… {:.0}%",
+                        100.0 * n as f64 / job.total.max(1) as f64
+                    );
+                    self.status_time = self.ctx.input(|i| i.time);
+                    self.ctx
+                        .request_repaint_after(std::time::Duration::from_millis(200));
+                }
+                Err(_) => self.mosaic_job = None,
+            }
+        }
     }
 
     fn poll_job(&mut self) {
@@ -4822,7 +5374,12 @@ impl App {
                             format!("{}{}", fmt_int(f.files), if f.capped { "+" } else { "" }),
                         );
                         kv(ui, "Folders", fmt_int(f.dirs));
-                        kv(ui, "Size (this level)", paths::human_size(f.bytes));
+                        if f.in_archive {
+                            kv(ui, "Size (uncompressed)", paths::human_size(f.bytes));
+                            kv(ui, "Note", "All levels inside the archive");
+                        } else {
+                            kv(ui, "Size (this level)", paths::human_size(f.bytes));
+                        }
                     });
             }
             Details::Shapefile(s) => {
@@ -4868,6 +5425,58 @@ impl App {
                     .striped(true)
                     .show(ui, |ui| {
                         kv(ui, "Format", r.format.clone());
+                        if let Some(m) = &r.mosaic {
+                            mosaic_info_rows(ui, m);
+                        }
+                        if let Some(h) = &r.hfa {
+                            kv(ui, "Size", format!("{} × {} px", fmt_int(h.width() as u64), fmt_int(h.height() as u64)));
+                            kv(ui, "Bands", h.bands.len().to_string());
+                            for b in &h.bands {
+                                let mut d = format!(
+                                    "{} · blocks {} × {} · {}",
+                                    b.pixel_type.name(),
+                                    b.block_w,
+                                    b.block_h,
+                                    if b.compressed { "RLE compressed" } else { "uncompressed" }
+                                );
+                                if let Some(nd) = b.nodata {
+                                    d.push_str(&format!(" · NoData {}", fmt_num(nd)));
+                                }
+                                if b.external {
+                                    d.push_str(" · pixels in external .ige");
+                                }
+                                if !b.layer_type.is_empty() {
+                                    d.push_str(&format!(" · {}", b.layer_type));
+                                }
+                                kv(ui, &b.name, d);
+                            }
+                            if let Some(m) = &h.map {
+                                kv(ui, "Map projection", m.projection.clone());
+                                kv(
+                                    ui,
+                                    "Upper-left pixel centre",
+                                    format!("{}, {}", fmt_coord(m.upper_left_center[0]), fmt_coord(m.upper_left_center[1])),
+                                );
+                                kv(
+                                    ui,
+                                    "Pixel size",
+                                    format!("{} × {} {}", fmt_coord(m.pixel_size[0]), fmt_coord(m.pixel_size[1]), m.units),
+                                );
+                            }
+                            if let Some(p) = &h.projection {
+                                let mut d = p.name.clone();
+                                if p.number == 1 {
+                                    d.push_str(&format!(" zone {}", p.zone));
+                                }
+                                if let Some(s) = &p.spheroid {
+                                    d.push_str(&format!(" · {s}"));
+                                }
+                                if let Some(s) = &p.datum {
+                                    d.push_str(&format!(" · datum {s}"));
+                                }
+                                kv(ui, "Projection parameters", d);
+                            }
+                        }
                         if let Some(t) = &r.tiff {
                             kv(
                                 ui,
@@ -5507,6 +6116,8 @@ enum SaveKind {
     Figure { svg: String },
     /// Results of a dataset search
     Find(std::sync::Arc<Vec<crate::find::Row>>),
+    /// A mosaic, as VRT (`png` = true) or GeoTIFF
+    Mosaic(std::sync::Arc<geoformats::mosaic::Mosaic>, PathBuf),
 }
 
 struct SaveDlg {
@@ -5520,6 +6131,16 @@ struct SaveDlg {
     png: bool,
     confirm: bool,
     error: Option<String>,
+}
+
+/// GeoTIFF of a mosaic being written.
+struct MosaicJob {
+    src: PathBuf,
+    out: PathBuf,
+    rows: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    total: u64,
+    cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    rx: std::sync::mpsc::Receiver<Result<(), String>>,
 }
 
 struct ExportJob {
@@ -5692,6 +6313,20 @@ fn hover_summary(d: &Details) -> Vec<String> {
                         r.crs.as_ref().map(|c| c.name.as_str()),
                     )
                 }));
+            } else if let Some(m) = &r.mosaic {
+                f.push(format!("{} × {} cells", fmt_int(m.width as u64), fmt_int(m.height as u64)));
+                f.push(format!("mosaic of {} rasters", m.sources.len()));
+                f.extend(crs(
+                    r.crs.as_ref().and_then(|c| c.epsg),
+                    r.crs.as_ref().map(|c| c.name.as_str()),
+                ));
+            } else if let Some(h) = &r.hfa {
+                f.push(format!("{} × {} px", fmt_int(h.width() as u64), fmt_int(h.height() as u64)));
+                f.push(format!("{} band(s) {}", h.bands.len(), h.bands[0].pixel_type.name()));
+                f.extend(crs(
+                    r.crs.as_ref().and_then(|c| c.epsg),
+                    r.crs.as_ref().map(|c| c.name.as_str()),
+                ));
             } else {
                 f.push(r.format.clone());
             }
@@ -6400,6 +7035,7 @@ impl eframe::App for App {
         self.tree.poll();
         if let Some(d) = self.ps.cur_dir.clone() {
             if !self.ps.loading || self.ps.load_error.is_none() {
+                let d = crate::vfs::split(&d).map(|(z, _)| z.parent().map(|p| p.to_path_buf()).unwrap_or(z)).unwrap_or(d);
                 self.tree.reveal(&d, ctx, self.settings.show_hidden);
             }
         }
@@ -6505,8 +7141,10 @@ impl eframe::App for App {
             });
         self.appearance_window(ctx, &mut actions);
         self.find_window(ctx, &mut actions);
+        self.preview_window(ctx);
         self.save_window(ctx);
         self.poll_job();
+        self.poll_mosaic();
 
         for a in actions {
             self.apply(a);
@@ -6791,5 +7429,98 @@ fn fmt_coord(v: f64) -> String {
         format!("{v:.4}")
     } else {
         format!("{v:.6}")
+    }
+}
+
+/// Archive members above this size are not extracted just for a hover tooltip.
+const HOVER_ZIP_MAX: u64 = 64 << 20;
+
+/// Read the details of an item, extracting it first when it is inside a zip archive.
+/// Returns the item as read (the extracted copy, if any) with its details.
+fn load_prepared(item: &Item, max_zip: u64) -> (Item, Details) {
+    use crate::vfs::Prepared;
+    if item.size > max_zip && crate::vfs::inside(&item.path) {
+        return (item.clone(), Details::None);
+    }
+    match crate::vfs::prepare(item) {
+        Prepared::Plain => (item.clone(), meta::load(item)),
+        Prepared::Real(r) => {
+            let d = meta::load(&r);
+            (r, d)
+        }
+        Prepared::Folder(f) => (item.clone(), Details::Folder(f)),
+        Prepared::Err(e) => (item.clone(), Details::Error(e)),
+    }
+}
+
+/// Info rows of a mosaic: grid, NoData, how the sources are placed, the sources.
+fn mosaic_info_rows(ui: &mut Ui, m: &geoformats::mosaic::Mosaic) {
+    kv(ui, "Size", format!("{} × {} cells", fmt_int(m.width as u64), fmt_int(m.height as u64)));
+    kv(ui, "Data type", m.data_type.clone());
+    kv(ui, "NoData", format!("{}", m.nodata));
+    kv(ui, "Pixel size", format!("{} × {}", fmt_coord(m.res_x), fmt_coord(m.res_y)));
+    kv(ui, "Upper-left corner", format!("{}, {}", fmt_coord(m.x0), fmt_coord(m.y1)));
+    kv(
+        ui,
+        "Grid",
+        if m.aligned {
+            "sources already on one grid: pixels are used as they are".to_string()
+        } else {
+            "sources on different grids: placed on a grid aligned to multiples of the pixel size and resampled (bilinear)".to_string()
+        },
+    );
+    kv(ui, "Overlaps", "the later source (name order) wins; NoData never hides data");
+    kv(ui, "Sources", fmt_int(m.sources.len() as u64));
+    for s in m.sources.iter().take(60) {
+        kv(
+            ui,
+            "",
+            format!(
+                "{} · {} × {}",
+                s.path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default(),
+                s.width,
+                s.height
+            ),
+        );
+    }
+    if m.sources.len() > 60 {
+        kv(ui, "", format!("… and {} more", m.sources.len() - 60));
+    }
+    if !m.skipped.is_empty() {
+        kv(ui, "Left out", fmt_int(m.skipped.len() as u64));
+        for (p, why) in m.skipped.iter().take(30) {
+            kv(
+                ui,
+                "",
+                format!(
+                    "{}: {why}",
+                    p.file_name().map(|n| n.to_string_lossy()).unwrap_or_default()
+                ),
+            );
+        }
+    }
+}
+
+fn mosaic_button(
+    ui: &mut Ui,
+    dir: &Path,
+    items: Vec<Item>,
+    busy: bool,
+    which: &str,
+    actions: &mut Vec<Action>,
+) {
+    let n = items.len();
+    let b = ui
+        .add_enabled(
+            !busy,
+            Button::new(format!("⊞ Mosaic the {n} GeoTIFFs {which}")),
+        )
+        .on_hover_text(
+            "A virtual mosaic: one raster made of these, without writing any file. \
+             It appears in the list; preview, statistics and QGIS work on it. \
+             Save it as VRT or GeoTIFF only if you want to keep it.",
+        );
+    if b.clicked() {
+        actions.push(Action::MakeMosaic(dir.to_path_buf(), items));
     }
 }

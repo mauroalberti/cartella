@@ -36,6 +36,20 @@ pub enum ScanMsg {
 pub fn spawn_scan(dir: PathBuf, gen: u64, tx: Sender<ScanMsg>, ctx: egui::Context) {
     std::thread::spawn(move || {
         let mut dir = dir;
+        // inside a zip archive (or the archive itself): list its members
+        if let Some((zip, inner)) = crate::vfs::split(&dir) {
+            match crate::vfs::list(&zip, &inner) {
+                Ok(entries) => {
+                    let _ = tx.send(ScanMsg::Batch { gen, entries });
+                    let _ = tx.send(ScanMsg::Done { gen, error: None });
+                }
+                Err(e) => {
+                    let _ = tx.send(ScanMsg::Done { gen, error: Some(e) });
+                }
+            }
+            ctx.request_repaint();
+            return;
+        }
         match std::fs::metadata(&dir) {
             Ok(m) if m.is_file() => {
                 if let (Some(parent), Some(name)) = (dir.parent(), dir.file_name()) {

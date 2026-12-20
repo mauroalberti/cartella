@@ -3,6 +3,9 @@
 //! only find the CRS text or code in the file and hand it over.
 
 pub mod gpkg;
+pub mod gtiff_write;
+pub mod hfa;
+pub mod mosaic;
 pub mod points;
 pub mod segy;
 pub mod shp;

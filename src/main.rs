@@ -15,6 +15,7 @@ mod render;
 mod scan;
 mod theme;
 mod tree;
+mod vfs;
 
 /// The program was called GeoBrowse: carry its settings (favorites, appearance…) over once.
 fn migrate_settings() {

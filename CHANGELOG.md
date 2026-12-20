@@ -5,6 +5,33 @@ the section of each version becomes the text of its release.
 
 ## [Unreleased]
 
+### Added
+- *Enlarge* on the preview: the preview opens large in a window of its own (on
+  platforms that do not allow a second window, inside Cartella), follows the selection,
+  keeps zoom, pan, value read-out and colour scale; *Back to the panel* or Esc closes it
+- ERDAS Imagine (`.img`, HFA) rasters, read in pure Rust: size, bands, data type,
+  block layout and compression, NoData, map info, projection (ESRI WKT, or the EPSG
+  code inferred from the projection parameters), preview (RGB from the first three
+  Byte bands, otherwise band 1 with the colour ramps), statistics per band, location
+  and *Find* by extent. Uncompressed and run-length compressed blocks, 1 to 64 bit
+  types; external `.ige` files and complex types are not read
+- Virtual mosaics of GeoTIFFs (*⊞ Mosaic the N GeoTIFFs* in the folder panel or for a
+  selection): single-band rasters with the same CRS and pixel size become one raster in
+  memory, listed as *Virtual mosaic*, with preview, sharp re-rendering from the tiles when
+  zooming, full-resolution value read-out, statistics, location and *Open in QGIS*
+  (through a temporary VRT). Tiles that are not on a common grid are placed on a grid
+  aligned to multiples of the pixel size and resampled bilinearly (NoData-aware, as
+  GDAL); the later tile wins in overlaps. *Save mosaic…* writes a GDAL VRT or a GeoTIFF
+  (tiled, Deflate + floating-point predictor, internal overviews, EPSG, NoData; BigTIFF
+  when needed), only when asked. `.vrt` mosaics on disk are read as mosaics too
+- Browsing inside zip archives: a `.zip` opens like a folder (double click, *Open*,
+  or its path in the address bar, e.g. `…/delivery.zip/rasters`). The listing comes
+  from the archive's directory, without extracting; a dataset is extracted with its
+  sidecars, on selection, into a temporary cache (cleared after two days), so details,
+  preview and statistics work as for ordinary files. *Open in QGIS* sends `/vsizip/`
+  paths to a running QGIS (through Cartella Link) and extracted copies to a new one.
+  Archives inside archives and *Find* inside archives are not supported
+
 ### Changed
 - Internal: the geographic parameters (CRS from WKT / EPSG, inverse projections) and
   the readers that do not draw (GeoTIFF headers, shapefile / dBase, GeoPackage, SEG-Y,

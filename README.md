@@ -31,6 +31,20 @@ The Windows executable is not code-signed yet: SmartScreen may ask for confirmat
 - **Datasets, not files.** Shapefiles are shown as one item (`.shx .dbf .prj .cpg .sbn ...`
   attached as sidecars), rasters with their world files / `.aux.xml` / `.ovr`,
   `.gdb` folders as File Geodatabases.
+- **Virtual mosaics**: *⊞ Mosaic the N GeoTIFFs* (folder panel, or with several rasters
+  selected) joins single-band GeoTIFFs with the same CRS and pixel size into one raster
+  without writing anything: it appears in the list as *Virtual mosaic* with preview
+  (re-rendered from the tiles when you zoom, values read at full resolution), statistics,
+  location, CRS and *Open in QGIS*. Tiles on different grids (e.g. each with its own
+  fractional origin) are put on a grid aligned to multiples of the pixel size and
+  resampled bilinearly, as GDAL does; in overlaps the later tile wins and NoData never
+  hides data. *Save mosaic…* writes it, only if you want, as a GDAL VRT (a small text
+  file pointing to the tiles) or as one GeoTIFF (Float32, 256 × 256 tiles, Deflate with
+  floating-point predictor, internal overviews). Saved VRTs open in Cartella as mosaics.
+- **Inside zip archives**: a `.zip` opens like a folder (double click, or its path in
+  the address bar: `…\delivery.zip\rasters`). Listing does not extract anything; the
+  selected dataset is extracted with its sidecars into a temporary cache, so details,
+  previews and statistics work as usual. QGIS receives `/vsizip/` paths.
 - **Expandable datasets**: the triangle (or →/←) shows the files that make up a
   dataset (`.shx`, `.dbf`, `.prj`, `.tfw`, `.aux.xml`, `.ovr`, …) with a description;
   each one can be selected, previewed (e.g. the `.prj` text), opened or copied.
@@ -49,6 +63,9 @@ The Windows executable is not code-signed yet: SmartScreen may ask for confirmat
   - GeoPackage / SQLite: layers, geometry types, row counts, CRS, extent, row preview
   - GeoTIFF / BigTIFF: size, bands, data type, compression, tiling, overviews,
     EPSG, NoData, pixel size, extent; world files; `.prj` / `.aux.xml` CRS
+  - ERDAS Imagine (`.img`, HFA; pure Rust): size, bands, data type, blocks and
+    compression, NoData, map info, projection (WKT or EPSG from the projection
+    parameters), statistics per band; uncompressed and run-length compressed data
   - ESRI ASCII grid header
   - SEG-Y: EBCDIC/ASCII textual header, binary header, trace count,
     inline/crossline and CDP X/Y of first and last trace
@@ -64,7 +81,7 @@ The Windows executable is not code-signed yet: SmartScreen may ask for confirmat
     delimiter sniffing, text or table preview
 - **Data preview** (rendered in the background, never blocks the UI):
   vector geometries of shapefiles and GeoPackage layers (one color per layer),
-  GeoTIFF rasters (RGB, or color ramp + hillshade for single-band data such as DEMs,
+  GeoTIFF and ERDAS Imagine rasters (RGB, or color ramp + hillshade for single-band data such as DEMs,
   using internal overviews for large files), ESRI ASCII grids,
   SEG-Y sections (variable density), LAS point clouds (sampled, colored by elevation)
 - **CSV / text with coordinates**: delimited files whose header has x/y[/z], lon/lat,
@@ -76,6 +93,9 @@ The Windows executable is not code-signed yet: SmartScreen may ask for confirmat
 - **Identify**: click on the preview to read the attributes of a feature (shapefile,
   GeoPackage, GeoParquet — the feature is highlighted), the full row of a CSV point, X/Y/Z of
   XYZ points, the cell value of rasters / DEM surfaces, or the amplitude of SEG-Y samples
+- **Enlarge the preview**: *Enlarge* opens the preview in a window of its own, which can be
+  maximized or moved to another screen; it follows the selection and keeps zoom, pan and
+  the value read-out
 - **Type filter**: the drop-down next to the filter box shows only one type of dataset
   (Shapefile, GeoTIFF, GeoPackage…; folders stay visible), and stays active while you move
   between folders
@@ -208,6 +228,8 @@ Stored by eframe in the user profile (on Windows under `%APPDATA%\Cartella`).
 | `src/theme.rs` | fonts, color presets, accent, translucent panels |
 | `src/launch.rs` | open files with the default application in a sanitized environment |
 | `src/tree.rs` | sidebar folder tree |
+| `src/meta/mosaic.rs` | virtual mosaics: building from list items, registry, preview and zoom re-rendering, statistics |
+| `src/vfs.rs` | browsing inside zip archives: listing, extraction cache, `/vsizip/` paths |
 | `src/background.rs` | background image decoding, downscaling and blur |
 | `src/render.rs` | small software rasterizer, world basemap, locator maps, color ramps |
 | `src/meta/stats.rs` | statistics: streaming raster bands, attribute fields, SEG-Y amplitudes |
@@ -220,7 +242,7 @@ Stored by eframe in the user profile (on Windows under `%APPDATA%\Cartella`).
 | `src/meta/extent.rs` | CRS, extent and one-line description of a dataset |
 | `src/meta/*` | metadata, previews and statistics per dataset (uses the two crates below) |
 | `crates/geocrs` | geographic parameters: CRS from WKT / EPSG / name, inverse projections to lon/lat; no dependencies |
-| `crates/geoformats` | file formats: GeoTIFF headers, shapefile / dBase, GeoPackage, SEG-Y, delimited text, XYZ points; uses `geocrs` |
+| `crates/geoformats` | file formats: GeoTIFF headers, raster mosaics (VRT read / write, rendering of any window), GeoTIFF writer, ERDAS Imagine (HFA), shapefile / dBase, GeoPackage, SEG-Y, delimited text, XYZ points; uses `geocrs` |
 
 ## License
 
