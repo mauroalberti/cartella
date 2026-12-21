@@ -1,0 +1,115 @@
+<!-- Cartella 0.3.0: post per Blogger. Incollare nella vista "HTML" dell'editor di Blogger.
+     Le immagini sono caricate da https://gitlab.com/mauroalberti/cartella/-/raw/main/docs/img/0.3.0/
+     (cartella docs/img/0.3.0 del repository): vanno pushate su main prima della pubblicazione.
+     Titolo suggerito: Cartella 0.3.0: ERDAS Imagine, archivi zip e mosaici virtuali di DEM, senza GDAL -->
+
+<p>Pochi giorni fa ho presentato Cartella, un file browser per dati GIS scritto in Rust: un solo eseguibile, nessuna installazione, nessuna dipendenza da GDAL, percorsi UNC conservati così come sono. Da allora sono uscite altre due versioni, e la 0.3.0, pubblicata oggi per Windows e Linux, aggiunge funzioni che cambiano il modo di usarlo. Il codice è stato creato interamente da Claude, come pure questo post (salvo minime modifiche).</p>
+
+<h2>In breve: cosa c'è di nuovo rispetto alla 0.1.0</h2>
+
+<ul>
+  <li><b>Ricerca dei dataset</b> per tipo e per area geografica, anche nelle sottocartelle, con esportazione dei risultati in CSV (0.2.0).</li>
+  <li><b>Filtro per tipo</b> nell'elenco: solo shapefile, solo GeoTIFF, e così via (0.2.0).</li>
+  <li><b>Raster ERDAS Imagine</b> (.img), letti direttamente, senza GDAL (0.3.0).</li>
+  <li><b>Archivi zip</b> che si sfogliano come cartelle (0.3.0).</li>
+  <li><b>Mosaici virtuali</b> di tile GeoTIFF: un unico raster in memoria, da salvare solo se serve, come VRT o come GeoTIFF (0.3.0).</li>
+  <li><b>Anteprima ingrandita</b> in una finestra a parte, utile sugli schermi piccoli (0.3.0).</li>
+  <li><b>Dati di esempio</b> nel repository, tutti sintetici e documentati (0.2.0).</li>
+</ul>
+
+<p>Resta tutto quello che c'era: anteprime di raster, vettori, punti, SEG-Y e documenti; CRS, statistiche e tabelle degli attributi; l'interno di GeoPackage e progetti QGIS; il passaggio dei dati a QGIS, SAGA e GRASS.</p>
+
+<h2>Trovare i dati: per tipo e per area</h2>
+
+<p>Con <i>Find…</i> (o Ctrl+Shift+F) si cerca in una cartella e nelle sue sottocartelle. Si sceglie il tipo di dato e, se serve, un'area in longitudine e latitudine: Cartella legge l'estensione di ogni dataset, la riporta in WGS 84 dal suo sistema di riferimento e tiene quelli che intersecano l'area, oppure solo quelli che vi stanno dentro. I risultati riportano CRS, descrizione, estensione, dimensione e data, si ordinano per colonna e si esportano in CSV; un clic porta al dataset nel browser.</p>
+
+<div class="separator" style="clear: both; text-align: center;">
+  <a href="https://gitlab.com/mauroalberti/cartella/-/raw/main/docs/img/0.3.0/01_find.png"><img src="https://gitlab.com/mauroalberti/cartella/-/raw/main/docs/img/0.3.0/01_find.png" alt="Finestra Find datasets con i risultati di una ricerca per area" style="max-width: 100%; height: auto;" /></a>
+</div>
+<p style="text-align: center;"><i>Figura 1. Ricerca per area in una cartella di prova: 31 dataset su 253 cadono nel rettangolo indicato.</i></p>
+
+<p>Nell'elenco principale, invece, il menu <i>All types</i> in alto mostra solo i dataset di un tipo: comodo nelle cartelle dove convivono centinaia di file diversi.</p>
+
+<h2>ERDAS Imagine senza GDAL</h2>
+
+<p>Il formato .img di ERDAS Imagine è ancora molto diffuso negli archivi di dati raster. Cartella ora lo legge da sé: dimensioni, bande, tipo di dato, NoData, georeferenziazione e sistema di riferimento (dal WKT interno o, se manca, dai parametri di proiezione), con anteprima, statistiche per banda, localizzazione e ricerca per area. Le immagini a tre bande da 8 bit si vedono a colori, le altre con le scale colore e l'ombreggiatura dei DEM.</p>
+
+<div class="separator" style="clear: both; text-align: center;">
+  <a href="https://gitlab.com/mauroalberti/cartella/-/raw/main/docs/img/0.3.0/02_erdas.png"><img src="https://gitlab.com/mauroalberti/cartella/-/raw/main/docs/img/0.3.0/02_erdas.png" alt="Un DEM in formato ERDAS Imagine" style="max-width: 100%; height: auto;" /></a>
+</div>
+<p style="text-align: center;"><i>Figura 2. Un DEM ERDAS Imagine Float32 compresso, con CRS, celle valide e NoData.</i></p>
+
+<p>Il lettore gestisce blocchi non compressi e compressi (run-length), da 1 a 64 bit. I valori letti sono stati confrontati con quelli di GDAL su sette file di tipi diversi, e coincidono. Restano fuori, per ora, i dati in file .ige esterni e i tipi complessi.</p>
+
+<h2>Dentro gli archivi zip</h2>
+
+<p>I dati arrivano spesso zippati. In Cartella uno .zip si apre come una cartella, con un doppio clic o scrivendone il percorso nella barra degli indirizzi (<code>…/consegna.zip/raster</code>). L'elenco viene dall'indice dell'archivio, senza estrarre nulla; quando si seleziona un dataset, viene estratto con i suoi file accessori (.dbf, .prj, .tfw…) in una cartella temporanea, così anteprima, statistiche e CRS funzionano come per i file normali. La cartella temporanea si svuota da sola dopo due giorni.</p>
+
+<div class="separator" style="clear: both; text-align: center;">
+  <a href="https://gitlab.com/mauroalberti/cartella/-/raw/main/docs/img/0.3.0/03_zip.png"><img src="https://gitlab.com/mauroalberti/cartella/-/raw/main/docs/img/0.3.0/03_zip.png" alt="Un raster dentro un archivio zip" style="max-width: 100%; height: auto;" /></a>
+</div>
+<p style="text-align: center;"><i>Figura 3. Un'ortofoto ERDAS a tre bande letta da dentro un archivio zip: il percorso lo mostra nella barra degli indirizzi.</i></p>
+
+<p>Aprendo il dato in QGIS, a un QGIS già aperto arriva il percorso <code>/vsizip/</code>, che QGIS legge direttamente dall'archivio.</p>
+
+<h2>Mosaici virtuali di DEM</h2>
+
+<p>È la novità più importante. Molti DEM regionali vengono distribuiti in centinaia di tile, spesso nati su un altro sistema di riferimento e poi riproiettati: ogni tile ha allora una griglia sua, sfasata di frazioni di pixel rispetto ai vicini, con decine di metri di sovrapposizione e zone di NoData irregolari. Per vederli come un unico DEM di solito si passa da GDAL o da QGIS, e si scrive un file nuovo.</p>
+
+<p>In Cartella basta un pulsante: <i>Mosaic the N GeoTIFFs</i>, nel pannello della cartella o con più raster selezionati. Il mosaico compare nell'elenco come <i>Virtual mosaic</i> e si comporta come un raster qualsiasi, con anteprima, statistiche, localizzazione e CRS, ma esiste solo in memoria: non viene scritto nessun file.</p>
+
+<div class="separator" style="clear: both; text-align: center;">
+  <a href="https://gitlab.com/mauroalberti/cartella/-/raw/main/docs/img/0.3.0/04_mosaic.png"><img src="https://gitlab.com/mauroalberti/cartella/-/raw/main/docs/img/0.3.0/04_mosaic.png" alt="Mosaico virtuale di 234 tile" style="max-width: 100%; height: auto;" /></a>
+</div>
+<p style="text-align: center;"><i>Figura 4. Un mosaico virtuale di 234 tile a 5 m (dati sintetici): 12.826 × 7.277 celle, pronto in un paio di secondi.</i></p>
+
+<p>Dietro il pulsante ci sono alcune scelte precise:</p>
+<ul>
+  <li>i tile devono avere lo stesso sistema di riferimento e la stessa risoluzione; quelli che non vanno vengono esclusi, e la scheda <i>Info</i> dice perché;</li>
+  <li>se i tile sono già su una griglia comune, i pixel si usano così come sono; altrimenti si mettono su una griglia allineata a multipli della risoluzione e si ricampionano con interpolazione bilineare, come fa GDAL;</li>
+  <li>nelle sovrapposizioni vince il tile successivo in ordine di nome, e il NoData di un tile non copre mai i dati validi del vicino.</li>
+</ul>
+
+<p>Ingrandendo l'anteprima, la parte visibile viene ridisegnata direttamente dai tile, e il valore letto sotto il mouse diventa quello a piena risoluzione. Con <i>Enlarge</i> l'anteprima si apre in una finestra a parte, grande quanto lo schermo permette.</p>
+
+<div class="separator" style="clear: both; text-align: center;">
+  <a href="https://gitlab.com/mauroalberti/cartella/-/raw/main/docs/img/0.3.0/05_mosaic_zoom.png"><img src="https://gitlab.com/mauroalberti/cartella/-/raw/main/docs/img/0.3.0/05_mosaic_zoom.png" alt="Il mosaico ingrandito nella finestra Enlarge" style="max-width: 100%; height: auto;" /></a>
+</div>
+<p style="text-align: center;"><i>Figura 5. Lo stesso mosaico ingrandito nella finestra <i>Enlarge</i>: i bordi dei tile non si vedono.</i></p>
+
+<p>Il mosaico diventa un file solo se lo si chiede, con <i>Save mosaic…</i>, in due forme:</p>
+<ul>
+  <li><b>VRT di GDAL</b>: un piccolo file di testo che punta ai tile, con percorsi relativi. QGIS e GDAL lo aprono come un unico raster, e Cartella lo rilegge come mosaico;</li>
+  <li><b>GeoTIFF</b>: un file unico Float32, a tile da 256 × 256, compresso Deflate con predittore per valori a virgola mobile, con piramidi interne e codice EPSG. Per i 234 tile dell'esempio la scrittura richiede circa nove secondi e il file pesa 174 MB, contro i 367 MB dei tile.</li>
+</ul>
+
+<div class="separator" style="clear: both; text-align: center;">
+  <a href="https://gitlab.com/mauroalberti/cartella/-/raw/main/docs/img/0.3.0/06_save_mosaic.png"><img src="https://gitlab.com/mauroalberti/cartella/-/raw/main/docs/img/0.3.0/06_save_mosaic.png" alt="Finestra di salvataggio del mosaico" style="max-width: 100%; height: auto;" /></a>
+</div>
+<p style="text-align: center;"><i>Figura 6. Il salvataggio, solo su richiesta: VRT o GeoTIFF.</i></p>
+
+<p>Un mosaico non ancora salvato si apre comunque in QGIS: Cartella gli passa un VRT temporaneo.</p>
+
+<p>Il risultato è stato verificato contro GDAL, sia su tile sintetici sia su tile reali di un DTM regionale a 5 m: stessa copertura, e differenze massime di un decimo di millimetro, anche lungo i bordi del NoData.</p>
+
+<h2>Dati di esempio e trasparenza</h2>
+
+<p>La cartella <code>sample_data</code> del repository contiene i dati usati nei test e nelle immagini: tutti sintetici, generati da superfici analitiche, con un file README che ne spiega l'origine. Per la 0.3.0 si sono aggiunti tre file ERDAS, un archivio zip e nove tile di DEM che riproducono i casi difficili: origini sfasate, sovrapposizioni, un tile vuoto, un buco e un bordo irregolare.</p>
+
+<h2>Sotto il cofano</h2>
+
+<p>La lettura dei sistemi di riferimento e dei formati è stata separata in due librerie interne, <code>geocrs</code> e <code>geoformats</code>, pensate per essere riusate anche da altri progetti. La seconda contiene ora anche il modello dei mosaici, la lettura e la scrittura dei VRT e lo scrittore di GeoTIFF.</p>
+
+<p>Una nota onesta sulle piattaforme: Cartella è sviluppata e provata su Linux. Per Windows gli eseguibili vengono compilati automaticamente e l'intera serie di test gira su una macchina Windows a ogni versione, ma l'interfaccia non è stata provata a mano. Le segnalazioni da chi lo usa su Windows, soprattutto con percorsi di rete, sono particolarmente benvenute.</p>
+
+<h2>Scaricare e provare</h2>
+
+<p>I pacchetti per Windows e Linux sono allegati alla release 0.3.0:</p>
+<ul>
+  <li><a href="https://gitlab.com/mauroalberti/cartella/-/releases">GitLab – mauroalberti/cartella</a></li>
+  <li><a href="https://github.com/mauroalberti/cartella/releases">GitHub – mauroalberti/cartella</a></li>
+</ul>
+
+<p>Non c'è nulla da installare. Su Windows si scompatta lo zip e si avvia <code>cartella.exe</code>; l'eseguibile non è firmato, quindi SmartScreen può chiedere conferma (<i>Ulteriori informazioni › Esegui comunque</i>). Su Linux si scompatta il tar.gz e si avvia <code>cartella.sh</code>.</p>
+
+<p>Il codice è open source con licenza MIT. Segnalazioni, richieste e contributi sono benvenuti nelle issue del repository.</p>

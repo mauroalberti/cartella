@@ -1,0 +1,115 @@
+<!-- Cartella 0.3.0: post for Blogger. Paste into the "HTML view" of the Blogger editor.
+     Images are loaded from https://gitlab.com/mauroalberti/cartella/-/raw/main/docs/img/0.3.0/
+     (folder docs/img/0.3.0 of the repository): push them to main before publishing.
+     Suggested title: Cartella 0.3.0: ERDAS Imagine, zip archives and virtual DEM mosaics, without GDAL -->
+
+<p>A few days ago I introduced Cartella, a file browser for GIS data written in Rust: a single executable, nothing to install, no GDAL dependency, UNC paths kept exactly as they are. Two more versions have come out since then, and 0.3.0, released today for Windows and Linux, adds features that change the way it is used. The code was created entirely by Claude, and so was this post (apart from minor edits).</p>
+
+<h2>In short: what is new since 0.1.0</h2>
+
+<ul>
+  <li><b>Dataset search</b> by type and geographic area, subfolders included, with CSV export of the results (0.2.0).</li>
+  <li><b>Type filter</b> in the list: only shapefiles, only GeoTIFFs, and so on (0.2.0).</li>
+  <li><b>ERDAS Imagine rasters</b> (.img), read directly, without GDAL (0.3.0).</li>
+  <li><b>Zip archives</b> browsed like folders (0.3.0).</li>
+  <li><b>Virtual mosaics</b> of GeoTIFF tiles: one raster in memory, saved only when needed, as a VRT or a GeoTIFF (0.3.0).</li>
+  <li><b>Enlarged preview</b> in a window of its own, useful on small screens (0.3.0).</li>
+  <li><b>Sample data</b> in the repository, all synthetic and documented (0.2.0).</li>
+</ul>
+
+<p>Everything else is still there: previews of rasters, vectors, points, SEG-Y and documents; CRS, statistics and attribute tables; the inside of GeoPackages and QGIS projects; handing data over to QGIS, SAGA and GRASS.</p>
+
+<h2>Finding data by type and area</h2>
+
+<p><i>Find…</i> (or Ctrl+Shift+F) searches a folder and its subfolders. You choose the data type and, if needed, an area in longitude and latitude: Cartella reads the extent of each dataset, converts it from its own coordinate system to WGS 84, and keeps those that intersect the area, or only those entirely inside it. The results show CRS, description, extent, size and date; they sort by column and export to CSV, and a click takes you to the dataset in the browser.</p>
+
+<div class="separator" style="clear: both; text-align: center;">
+  <a href="https://gitlab.com/mauroalberti/cartella/-/raw/main/docs/img/0.3.0/01_find.png"><img src="https://gitlab.com/mauroalberti/cartella/-/raw/main/docs/img/0.3.0/01_find.png" alt="Find datasets window with the results of an area search" style="max-width: 100%; height: auto;" /></a>
+</div>
+<p style="text-align: center;"><i>Figure 1. Searching a test folder by area: 31 of 253 datasets fall in the given rectangle.</i></p>
+
+<p>In the main list, the <i>All types</i> menu at the top shows only the datasets of one type: handy in folders where hundreds of different files live side by side.</p>
+
+<h2>ERDAS Imagine without GDAL</h2>
+
+<p>ERDAS Imagine .img files are still common in raster archives. Cartella now reads them on its own: size, bands, data type, NoData, georeferencing and coordinate system (from the embedded WKT or, when missing, from the projection parameters), with preview, statistics per band, location and area search. Three-band 8-bit images are shown in colour, the others with the colour ramps and hillshading used for DEMs.</p>
+
+<div class="separator" style="clear: both; text-align: center;">
+  <a href="https://gitlab.com/mauroalberti/cartella/-/raw/main/docs/img/0.3.0/02_erdas.png"><img src="https://gitlab.com/mauroalberti/cartella/-/raw/main/docs/img/0.3.0/02_erdas.png" alt="A DEM in ERDAS Imagine format" style="max-width: 100%; height: auto;" /></a>
+</div>
+<p style="text-align: center;"><i>Figure 2. A compressed Float32 ERDAS Imagine DEM, with CRS, valid cells and NoData.</i></p>
+
+<p>The reader handles uncompressed and run-length compressed blocks, from 1 to 64 bits. Its values were compared with GDAL's on seven files of different types, and they match. Data in external .ige files and complex types are not read yet.</p>
+
+<h2>Inside zip archives</h2>
+
+<p>Data often arrive zipped. In Cartella a .zip opens like a folder, with a double click or by typing its path in the address bar (<code>…/delivery.zip/rasters</code>). The listing comes from the archive's index, without extracting anything; when you select a dataset, it is extracted with its sidecar files (.dbf, .prj, .tfw…) into a temporary folder, so preview, statistics and CRS work as for ordinary files. The temporary folder empties itself after two days.</p>
+
+<div class="separator" style="clear: both; text-align: center;">
+  <a href="https://gitlab.com/mauroalberti/cartella/-/raw/main/docs/img/0.3.0/03_zip.png"><img src="https://gitlab.com/mauroalberti/cartella/-/raw/main/docs/img/0.3.0/03_zip.png" alt="A raster inside a zip archive" style="max-width: 100%; height: auto;" /></a>
+</div>
+<p style="text-align: center;"><i>Figure 3. A three-band ERDAS orthophoto read from inside a zip archive, as the address bar shows.</i></p>
+
+<p>When the dataset is opened in QGIS, a running QGIS receives a <code>/vsizip/</code> path and reads it straight from the archive.</p>
+
+<h2>Virtual DEM mosaics</h2>
+
+<p>This is the main new feature. Many regional DEMs are distributed as hundreds of tiles, often produced in another coordinate system and then reprojected: each tile then has its own grid, offset by fractions of a pixel from its neighbours, with tens of metres of overlap and irregular NoData areas. Seeing them as a single DEM usually means going through GDAL or QGIS and writing a new file.</p>
+
+<p>In Cartella it takes one button: <i>Mosaic the N GeoTIFFs</i>, in the folder panel or with several rasters selected. The mosaic appears in the list as a <i>Virtual mosaic</i> and behaves like any raster, with preview, statistics, location and CRS, but it exists only in memory: no file is written.</p>
+
+<div class="separator" style="clear: both; text-align: center;">
+  <a href="https://gitlab.com/mauroalberti/cartella/-/raw/main/docs/img/0.3.0/04_mosaic.png"><img src="https://gitlab.com/mauroalberti/cartella/-/raw/main/docs/img/0.3.0/04_mosaic.png" alt="Virtual mosaic of 234 tiles" style="max-width: 100%; height: auto;" /></a>
+</div>
+<p style="text-align: center;"><i>Figure 4. A virtual mosaic of 234 tiles at 5 m (synthetic data): 12,826 × 7,277 cells, ready in a couple of seconds.</i></p>
+
+<p>A few precise choices sit behind the button:</p>
+<ul>
+  <li>tiles must share coordinate system and resolution; those that do not are left out, and the <i>Info</i> tab says why;</li>
+  <li>if the tiles are already on a common grid, their pixels are used as they are; otherwise they are placed on a grid aligned to multiples of the resolution and resampled bilinearly, as GDAL does;</li>
+  <li>where tiles overlap, the later one in name order wins, and the NoData of one tile never hides valid data of its neighbour.</li>
+</ul>
+
+<p>When you zoom into the preview, the visible part is drawn again straight from the tiles, and the value read under the mouse becomes the full-resolution one. <i>Enlarge</i> opens the preview in a window of its own, as large as the screen allows.</p>
+
+<div class="separator" style="clear: both; text-align: center;">
+  <a href="https://gitlab.com/mauroalberti/cartella/-/raw/main/docs/img/0.3.0/05_mosaic_zoom.png"><img src="https://gitlab.com/mauroalberti/cartella/-/raw/main/docs/img/0.3.0/05_mosaic_zoom.png" alt="The mosaic zoomed in the Enlarge window" style="max-width: 100%; height: auto;" /></a>
+</div>
+<p style="text-align: center;"><i>Figure 5. The same mosaic zoomed in the <i>Enlarge</i> window: tile edges do not show.</i></p>
+
+<p>The mosaic becomes a file only when you ask for it, with <i>Save mosaic…</i>, in two forms:</p>
+<ul>
+  <li><b>GDAL VRT</b>: a small text file pointing to the tiles, with relative paths. QGIS and GDAL open it as one raster, and Cartella reads it back as a mosaic;</li>
+  <li><b>GeoTIFF</b>: one Float32 file in 256 × 256 tiles, Deflate-compressed with the floating-point predictor, with internal overviews and the EPSG code. For the 234 tiles of the example, writing takes about nine seconds and the file is 174 MB, against 367 MB of tiles.</li>
+</ul>
+
+<div class="separator" style="clear: both; text-align: center;">
+  <a href="https://gitlab.com/mauroalberti/cartella/-/raw/main/docs/img/0.3.0/06_save_mosaic.png"><img src="https://gitlab.com/mauroalberti/cartella/-/raw/main/docs/img/0.3.0/06_save_mosaic.png" alt="Save mosaic dialog" style="max-width: 100%; height: auto;" /></a>
+</div>
+<p style="text-align: center;"><i>Figure 6. Saving, only on request: VRT or GeoTIFF.</i></p>
+
+<p>A mosaic that has not been saved still opens in QGIS: Cartella hands it a temporary VRT.</p>
+
+<p>The result was checked against GDAL, on synthetic tiles and on real tiles of a 5 m regional DTM: same coverage, and differences of at most a tenth of a millimetre, NoData edges included.</p>
+
+<h2>Sample data and transparency</h2>
+
+<p>The <code>sample_data</code> folder of the repository holds the data used in the tests and in the pictures: all synthetic, generated from analytic surfaces, with a README explaining where they come from. Version 0.3.0 adds three ERDAS files, a zip archive and nine DEM tiles that reproduce the hard cases: offset origins, overlaps, an empty tile, a hole and an irregular edge.</p>
+
+<h2>Under the hood</h2>
+
+<p>Reading coordinate systems and file formats has moved into two internal libraries, <code>geocrs</code> and <code>geoformats</code>, designed to be reused by other projects too. The second one now also holds the mosaic model, VRT reading and writing, and the GeoTIFF writer.</p>
+
+<p>An honest note on platforms: Cartella is developed and tested on Linux. For Windows, the executables are built automatically and the whole test suite runs on a Windows machine for every version, but the interface has not been tried by hand. Reports from Windows users, especially with network paths, are particularly welcome.</p>
+
+<h2>Download and try</h2>
+
+<p>The Windows and Linux packages are attached to release 0.3.0:</p>
+<ul>
+  <li><a href="https://gitlab.com/mauroalberti/cartella/-/releases">GitLab – mauroalberti/cartella</a></li>
+  <li><a href="https://github.com/mauroalberti/cartella/releases">GitHub – mauroalberti/cartella</a></li>
+</ul>
+
+<p>There is nothing to install. On Windows, unzip the archive and start <code>cartella.exe</code>; the executable is not signed, so SmartScreen may ask for confirmation (<i>More info › Run anyway</i>). On Linux, extract the tar.gz and start <code>cartella.sh</code>.</p>
+
+<p>The code is open source under the MIT licence. Bug reports, requests and contributions are welcome in the repository's issues.</p>
