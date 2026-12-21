@@ -5,6 +5,13 @@ the section of each version becomes the text of its release.
 
 ## [Unreleased]
 
+## [0.3.0] — 2026-12-21
+
+New in this version: ERDAS Imagine rasters, browsing inside zip archives, virtual
+mosaics of GeoTIFF tiles (saved as VRT or GeoTIFF only on request), and a large preview
+window. Developed and tested on Linux; the Windows builds are compiled and unit-tested
+by CI.
+
 ### Added
 - *Enlarge* on the preview: the preview opens large in a window of its own (on
   platforms that do not allow a second window, inside Cartella), follows the selection,
